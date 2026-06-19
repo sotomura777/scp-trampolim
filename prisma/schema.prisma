@@ -1,0 +1,489 @@
+// Schema da app de gestão de treinos de trampolim — Sporting CP
+// Ver app-trampolim-plano.md §7. Nota: nesta fase NÃO há autenticação;
+// o modelo `User` é apenas uma tabela de dados (sem password/login).
+// A autenticação (Supabase Auth) será ligada a estes registos mais tarde.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  // A URL de ligação está em prisma.config.ts (Prisma 7) -> DATABASE_URL.
+  // Usar a "Session pooler" do Supabase (porta 5432): serve migrações e runtime.
+  provider = "postgresql"
+}
+
+// ===========================================================================
+// Utilizadores (treinadores) — sem autenticação nesta fase
+// ===========================================================================
+
+model User {
+  id             String              @id @default(cuid())
+  email          String              @unique
+  name           String
+  role           Role                @default(TREINADOR)
+  createdAt      DateTime            @default(now())
+  sessoesCriadas Sessao[]            @relation("CriadorSessao")
+  notas          NotaAtleta[]
+  marcacoesReq   MarcacaoRequisito[]
+}
+
+enum Role {
+  ADMIN
+  TREINADOR_PRINCIPAL
+  TREINADOR
+  AUXILIAR
+}
+
+// ===========================================================================
+// Atletas
+// ===========================================================================
+
+model Atleta {
+  id                   String               @id @default(cuid())
+  nome                 String
+  dataNascimento       DateTime
+  escalao              Escalao
+  divisao              Divisao
+  nivelAtualId         String?
+  nivelAtual           Nivel?               @relation("NivelAtual", fields: [nivelAtualId], references: [id])
+  xpTotal              Int                  @default(0)
+  treinadorPrincipalId String?
+  foto                 String?
+  dataInicio           DateTime             @default(now())
+  contactoEnc          String?
+  ativo                Boolean              @default(true)
+  series               Serie[]
+  saltosAprend         SaltoAprendizagem[]
+  objetivos            Objetivo[]
+  problemas            ProblemaTecnico[]
+  notas                NotaAtleta[]
+  registos             RegistoSessao[]
+  inscricoes           InscricaoCompeticao[]
+  marcacoesReq         MarcacaoRequisito[]
+  eventos              Evento[]
+  medicoes             Medicao[]
+  seriesSlots          AtletaSerie[]
+  temposSerie          TempoSerie[]
+}
+
+enum Escalao {
+  INFANTIL
+  INICIADO
+  JUVENIL
+  JUNIOR
+  SENIOR
+}
+
+enum Divisao {
+  BASE
+  PRIMEIRA_DIVISAO
+  ELITE
+}
+
+// ===========================================================================
+// Níveis (0..10) e requisitos
+// ===========================================================================
+
+model Nivel {
+  id           String           @id @default(cuid())
+  numero       Int              @unique // 0..10
+  nome         String // ex: "Nível 3"
+  descricao    String?
+  cor          String? // para badge visual
+  requisitos   RequisitoNivel[]
+  atletasAtual Atleta[]         @relation("NivelAtual")
+}
+
+model RequisitoNivel {
+  id              String              @id @default(cuid())
+  nivelId         String
+  nivel           Nivel               @relation(fields: [nivelId], references: [id], onDelete: Cascade)
+  tipo            TipoRequisito
+  obrigatorio     Boolean             @default(false)
+  // se tipo=SALTO
+  saltoId         String?
+  salto           Salto?              @relation(fields: [saltoId], references: [id])
+  // se tipo=SERIE_DD
+  ddMinima        Float?
+  numSaltosSerie  Int?
+  // se tipo=CUMPRIR_N_DE_LISTA -> ver grupoOpcional
+  grupoOpcionalId String?
+  grupoOpcional   GrupoOpcionais?     @relation(fields: [grupoOpcionalId], references: [id])
+  descricao       String
+  xp              Int                 @default(10)
+  marcacoes       MarcacaoRequisito[]
+}
+
+enum TipoRequisito {
+  SALTO
+  SERIE_DD
+  CUMPRIR_N_DE_LISTA
+}
+
+// Para "fazer X saltos desta lista de opcionais"
+model GrupoOpcionais {
+  id         String           @id @default(cuid())
+  descricao  String // "Fazer 3 destes 5 saltos"
+  minimo     Int // quantos cumprir
+  requisitos RequisitoNivel[]
+}
+
+model MarcacaoRequisito {
+  id           String         @id @default(cuid())
+  atletaId     String
+  atleta       Atleta         @relation(fields: [atletaId], references: [id])
+  requisitoId  String
+  requisito    RequisitoNivel @relation(fields: [requisitoId], references: [id])
+  cumpridoEm   DateTime       @default(now())
+  marcadoPorId String
+  marcadoPor   User           @relation(fields: [marcadoPorId], references: [id])
+  notas        String?
+
+  @@unique([atletaId, requisitoId])
+}
+
+// ===========================================================================
+// Saltos e séries
+// ===========================================================================
+
+model Salto {
+  id            String              @id @default(cuid())
+  codigoFIG     String              @unique
+  nome          String
+  grupo         String
+  dd            Float
+  categoria     String
+  preRequisitos Salto[]             @relation("PreRequisitos")
+  requeridoPor  Salto[]             @relation("PreRequisitos")
+  saltosSerie   SaltoSerie[]
+  saltosPassagem PassagemSalto[]
+  aprendizagens SaltoAprendizagem[]
+  requisitos    RequisitoNivel[]
+}
+
+model Serie {
+  id                 String       @id @default(cuid())
+  nome               String
+  tipo               SerieTipo
+  saltos             SaltoSerie[]
+  ddTotal            Float
+  atletaId           String?
+  atleta             Atleta?      @relation(fields: [atletaId], references: [id])
+  escalaoObrigatorio Escalao?
+  divisaoObrigatoria Divisao?
+  notas              String?
+  slotsAtleta        AtletaSerie[]
+  tempos             TempoSerie[]
+}
+
+enum SerieTipo {
+  OBRIGATORIA
+  VOLUNTARIA
+  TREINO
+  COMPETICAO
+}
+
+model SaltoSerie {
+  id      String @id @default(cuid())
+  serieId String
+  serie   Serie  @relation(fields: [serieId], references: [id], onDelete: Cascade)
+  saltoId String
+  salto   Salto  @relation(fields: [saltoId], references: [id])
+  ordem   Int
+}
+
+model SaltoAprendizagem {
+  id          String      @id @default(cuid())
+  atletaId    String
+  atleta      Atleta      @relation(fields: [atletaId], references: [id])
+  saltoId     String
+  salto       Salto       @relation(fields: [saltoId], references: [id])
+  estado      EstadoSalto
+  dataInicio  DateTime    @default(now())
+  dataDominio DateTime?
+  notas       String?
+}
+
+enum EstadoSalto {
+  A_INICIAR
+  EM_CONSOLIDACAO
+  PRONTO
+  REVISITAR
+}
+
+// ===========================================================================
+// Objetivos, problemas, notas
+// ===========================================================================
+
+model Objetivo {
+  id        String    @id @default(cuid())
+  atletaId  String
+  atleta    Atleta    @relation(fields: [atletaId], references: [id])
+  epoca     String
+  descricao String
+  prazo     DateTime?
+  cumprido  Boolean   @default(false)
+}
+
+model ProblemaTecnico {
+  id            String    @id @default(cuid())
+  atletaId      String
+  atleta        Atleta    @relation(fields: [atletaId], references: [id])
+  descricao     String
+  prioridade    Int       @default(2)
+  resolvido     Boolean   @default(false)
+  dataAbertura  DateTime  @default(now())
+  dataResolucao DateTime?
+}
+
+model NotaAtleta {
+  id       String   @id @default(cuid())
+  atletaId String
+  atleta   Atleta   @relation(fields: [atletaId], references: [id])
+  autorId  String
+  autor    User     @relation(fields: [autorId], references: [id])
+  texto    String
+  criadaEm DateTime @default(now())
+}
+
+// ===========================================================================
+// Blocos reutilizáveis, sessões e templates
+// ===========================================================================
+
+// Passagem: sequência de saltos (como uma série, mas catálogo separado).
+model Passagem {
+  id       String          @id @default(cuid())
+  nome     String
+  tipo     TipoPassagem    @default(PARTE_SERIE)
+  ddTotal  Float
+  notas    String?
+  saltos   PassagemSalto[]
+  criadoEm DateTime        @default(now())
+}
+
+enum TipoPassagem {
+  TECNICA
+  RESISTENCIA
+  PARTE_SERIE
+}
+
+model PassagemSalto {
+  id         String   @id @default(cuid())
+  passagemId String
+  passagem   Passagem @relation(fields: [passagemId], references: [id], onDelete: Cascade)
+  saltoId    String
+  salto      Salto    @relation(fields: [saltoId], references: [id])
+  ordem      Int
+}
+
+// Plano de treino reutilizável.
+// - tipo TRAMPOLIM: itens referenciam Séries/Passagens criadas (ver itens Json)
+// - outros tipos: itens são exercícios escritos no momento (texto livre)
+// itens: [{ kind: "serie"|"passagem", refId, nome, vezes, notas }]
+//      | [{ kind: "texto", texto, detalhe }]
+model Plano {
+  id         String    @id @default(cuid())
+  tipo       TipoPlano
+  nome       String
+  descricao  String?
+  duracaoMin Int?
+  favorito   Boolean   @default(false)
+  tags       String? // CSV de tags
+  itens      Json      @default("[]")
+  criadoEm   DateTime  @default(now())
+}
+
+enum TipoPlano {
+  TRAMPOLIM
+  AQUECIMENTO
+  PREP_FISICA
+  PASSAGEM_TECNICA
+  ALONGAMENTO
+}
+
+model SessaoTemplate {
+  id         String   @id @default(cuid())
+  nome       String
+  descricao  String?
+  blocosJson Json // estrutura completa de blocos reutilizáveis
+  criadoEm   DateTime @default(now())
+}
+
+model Sessao {
+  id             String          @id @default(cuid())
+  data           DateTime
+  horaInicio     String? // "18:30"
+  duracaoMin     Int?
+  criadorId      String
+  criador        User            @relation("CriadorSessao", fields: [criadorId], references: [id])
+  nomeSessao     String? // ex: "Juvenis 1ª Div tarde"
+  atletasIds     Json // array de ids dos atletas selecionados para esta sessão
+  blocos         Json // [{tipo, titulo, descricao, duracaoMin, ordem}]
+  tempoSaltoPlan Int?
+  notas          String?
+  realizada      Boolean         @default(false)
+  registos       RegistoSessao[]
+}
+
+model RegistoSessao {
+  id           String   @id @default(cuid())
+  sessaoId     String
+  sessao       Sessao   @relation(fields: [sessaoId], references: [id], onDelete: Cascade)
+  atletaId     String
+  atleta       Atleta   @relation(fields: [atletaId], references: [id])
+  presenca     Presenca @default(PRESENTE)
+  justificacao String?
+  tempoTreino  Int?
+  tempoSalto   Int?
+  passagens    Json? // [{serieId, vezes, ddTotal, tofMedio, notas}]
+  cargas       Json? // [{exercicio, peso, reps, series}]
+  observacoes  String?
+
+  @@unique([sessaoId, atletaId])
+}
+
+enum Presenca {
+  PRESENTE
+  FALTA_JUSTIFICADA
+  FALTA
+  ATRASO
+}
+
+// ===========================================================================
+// Competições
+// ===========================================================================
+
+model Competicao {
+  id          String                @id @default(cuid())
+  nome        String
+  local       String
+  dataInicio  DateTime
+  dataFim     DateTime?
+  escalaoAlvo Escalao?
+  divisaoAlvo Divisao?
+  inscricoes  InscricaoCompeticao[]
+}
+
+model InscricaoCompeticao {
+  id             String     @id @default(cuid())
+  competicaoId   String
+  competicao     Competicao @relation(fields: [competicaoId], references: [id])
+  atletaId       String
+  atleta         Atleta     @relation(fields: [atletaId], references: [id])
+  resultadoDD    Float?
+  resultadoExec  Float?
+  resultadoTOF   Float?
+  resultadoTotal Float?
+  classificacao  Int?
+  notas          String?
+  // Logística por atleta
+  grupo           String?
+  diaProva        DateTime?
+  horaAquecimento String?
+  horaProva       String?
+
+  @@unique([competicaoId, atletaId])
+}
+
+// ===========================================================================
+// Periodização — blocos/períodos de treino (calendário)
+// ===========================================================================
+
+model Periodo {
+  id         String   @id @default(cuid())
+  nome       String
+  dataInicio DateTime
+  dataFim    DateTime
+  objetivo   String?
+  cor        String?
+  criadoEm   DateTime @default(now())
+}
+
+// ===========================================================================
+// Eventos do calendário (estágios, avaliações...). atletaId nulo = geral/equipa
+// ===========================================================================
+
+model Evento {
+  id       String     @id @default(cuid())
+  titulo   String
+  tipo     TipoEvento @default(ESTAGIO)
+  data     DateTime
+  dataFim  DateTime?
+  atletaId String?
+  atleta   Atleta?    @relation(fields: [atletaId], references: [id], onDelete: Cascade)
+  cor      String?
+  notas    String?
+  criadoEm DateTime   @default(now())
+}
+
+enum TipoEvento {
+  ESTAGIO
+  AVALIACAO
+  OUTRO
+}
+
+// ===========================================================================
+// Medições (progressão): categorias definidas pelo treinador + registos
+// ===========================================================================
+
+model CategoriaMedicao {
+  id       String       @id @default(cuid())
+  nome     String
+  tipo     TipoMedicao  @default(TOF)
+  ordem    Int          @default(0)
+  ativo    Boolean      @default(true)
+  medicoes Medicao[]
+  criadoEm DateTime     @default(now())
+}
+
+enum TipoMedicao {
+  TOF
+  CRONOMETRO
+}
+
+model Medicao {
+  id          String           @id @default(cuid())
+  atletaId    String
+  atleta      Atleta           @relation(fields: [atletaId], references: [id], onDelete: Cascade)
+  categoriaId String
+  categoria   CategoriaMedicao @relation(fields: [categoriaId], references: [id], onDelete: Cascade)
+  metric      TipoMedicao      @default(TOF)
+  data        DateTime
+  valor       Float
+  sessaoId    String?
+  criadoEm    DateTime         @default(now())
+
+  @@unique([atletaId, categoriaId, metric, data])
+}
+
+// ===========================================================================
+// Séries de competição do atleta (F1..F4) + histórico de tempos por série
+// ===========================================================================
+
+model AtletaSerie {
+  id       String @id @default(cuid())
+  atletaId String
+  atleta   Atleta @relation(fields: [atletaId], references: [id], onDelete: Cascade)
+  slot     Int // 1..4  (F1..F4)
+  serieId  String
+  serie    Serie  @relation(fields: [serieId], references: [id], onDelete: Cascade)
+
+  @@unique([atletaId, slot])
+}
+
+model TempoSerie {
+  id       String      @id @default(cuid())
+  atletaId String
+  atleta   Atleta      @relation(fields: [atletaId], references: [id], onDelete: Cascade)
+  serieId  String
+  serie    Serie       @relation(fields: [serieId], references: [id], onDelete: Cascade)
+  metric   TipoMedicao @default(TOF)
+  data     DateTime
+  valor    Float
+  sessaoId String?
+  criadoEm DateTime    @default(now())
+
+  @@unique([atletaId, serieId, metric, data])
+}
