@@ -47,10 +47,11 @@ export async function criarPeriodo(data: unknown): Promise<ActionResult> {
     return { ok: false, error: parsed.error.issues[0]?.message };
   try {
     await prisma.periodo.create({ data: montar(parsed.data) });
-  } catch {
+  } catch (e) {
+    console.error(e);
     return { ok: false, error: "Ocorreu um erro. Tenta novamente." };
   }
-  revalidatePath("/periodos");
+  revalidatePath("/planeamento");
   revalidatePath("/calendario");
   return { ok: true };
 }
@@ -64,10 +65,11 @@ export async function atualizarPeriodo(
     return { ok: false, error: parsed.error.issues[0]?.message };
   try {
     await prisma.periodo.update({ where: { id }, data: montar(parsed.data) });
-  } catch {
+  } catch (e) {
+    console.error(e);
     return { ok: false, error: "Ocorreu um erro. Tenta novamente." };
   }
-  revalidatePath("/periodos");
+  revalidatePath("/planeamento");
   revalidatePath("/calendario");
   return { ok: true };
 }
@@ -75,10 +77,11 @@ export async function atualizarPeriodo(
 export async function eliminarPeriodo(id: string): Promise<ActionResult> {
   try {
     await prisma.periodo.delete({ where: { id } });
-  } catch {
+  } catch (e) {
+    console.error(e);
     return { ok: false, error: "Ocorreu um erro. Tenta novamente." };
   }
-  revalidatePath("/periodos");
+  revalidatePath("/planeamento");
   revalidatePath("/calendario");
   return { ok: true };
 }

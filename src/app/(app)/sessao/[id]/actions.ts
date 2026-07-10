@@ -3,133 +3,153 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { fromDateStr } from "@/lib/semana";
 
 export type ActionResult = { ok: boolean; error?: string };
 
-const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
+// --- Terminar treino ----------------------------------------------------
 
-// --- Registo da sessão (presença + checklist de passagens) --------------
+export async function terminarTreino(sessaoId: string): Promise<ActionResult> {
+  try {
+    await prisma.sessao.update({
+      where: { id: sessaoId },
+      data: { realizada: true, emCurso: false },
+    });
+  } catch (e) {
+    console.error(e);
+    return { ok: false, error: "Erro ao terminar." };
+  }
+  revalidatePath(`/sessao/${sessaoId}`);
+  revalidatePath("/planeamento");
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
 
-const checklistItem = z.object({
-  nome: z.string().max(200),
-  vezes: z.number().int().nullable().optional(),
-  feito: z.boolean(),
-  extra: z.boolean().optional(),
-});
+// Reabrir um treino terminado (volta a modo editável).
+export async function reabrirTreino(sessaoId: string): Promise<ActionResult> {
+  try {
+    await prisma.sessao.update({
+      where: { id: sessaoId },
+      data: { realizada: false },
+    });
+  } catch (e) {
+    console.error(e);
+    return { ok: false, error: "Erro ao reabrir." };
+  }
+  revalidatePath(`/sessao/${sessaoId}`);
+  revalidatePath("/planeamento");
+  return { ok: true };
+}
 
-const registoSchema = z.object({
-  atletaId: z.string().min(1),
-  presenca: z.enum(["PRESENTE", "FALTA_JUSTIFICADA", "FALTA", "ATRASO"], {
-    message: "Presença inválida",
-  }),
-  observacoes: z.string().trim().max(500).nullable().optional(),
-  passagens: z.array(checklistItem).max(100),
-});
-
-export async function guardarRegisto(
+// Pôr / tirar a sessão do modo "em direto" (banner global).
+export async function definirEmDireto(
   sessaoId: string,
-  data: unknown,
+  emCurso: boolean,
 ): Promise<ActionResult> {
-  const p = registoSchema.safeParse(data);
-  if (!p.success) return { ok: false, error: p.error.issues[0]?.message };
-  const { atletaId, presenca, observacoes, passagens } = p.data;
+  try {
+    await prisma.sessao.update({
+      where: { id: sessaoId },
+      data: { emCurso },
+    });
+  } catch (e) {
+    console.error(e);
+    return { ok: false, error: "Erro ao atualizar." };
+  }
+  revalidatePath(`/sessao/${sessaoId}`);
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+// --- Presença (sem tocar nas passagens) ---------------------------------
+
+export async function guardarPresenca(
+  sessaoId: string,
+  atletaId: string,
+  presenca: string,
+  observacoes: string | null,
+): Promise<ActionResult> {
+  const ok = ["PRESENTE", "FALTA_JUSTIFICADA", "FALTA", "ATRASO"].includes(
+    presenca,
+  );
+  if (!ok) return { ok: false, error: "Presença inválida." };
   try {
     await prisma.registoSessao.upsert({
       where: { sessaoId_atletaId: { sessaoId, atletaId } },
       create: {
         sessaoId,
         atletaId,
-        presenca,
-        observacoes: observacoes || null,
-        passagens: passagens as never,
+        presenca: presenca as never,
+        observacoes: observacoes?.trim() || null,
       },
       update: {
-        presenca,
-        observacoes: observacoes || null,
-        passagens: passagens as never,
+        presenca: presenca as never,
+        observacoes: observacoes?.trim() || null,
       },
     });
-    await prisma.sessao.update({
-      where: { id: sessaoId },
-      data: { realizada: true },
-    });
-  } catch {
-    return { ok: false, error: "Erro ao guardar." };
+  } catch (e) {
+    console.error(e);
+    return { ok: false, error: "Erro ao guardar presença." };
   }
-  revalidatePath(`/sessao/${sessaoId}`);
   return { ok: true };
 }
 
-// --- Medições (tempos por passagem específica) --------------------------
+// --- Registo de uma passagem feita (tabela RegistoPassagem) --------------
 
-export async function guardarTempoSerie(
+const passRegistoSchema = z.object({
+  feito: z.boolean(),
+  falhou: z.boolean().default(false),
+  tempo: z.coerce.number().min(0).max(9999).nullable().optional(),
+  rotulo: z.string().trim().max(200),
+  formato: z.enum(["SERIE", "PARTE_SERIE", "PASSAGEM", "MEDICAO", "SEQUENCIA"]),
+  serieId: z.string().nullable().optional(),
+  serieSlot: z.coerce.number().int().min(1).max(4).nullable().optional(),
+  passagemId: z.string().nullable().optional(),
+  vezes: z.coerce.number().int().min(1).max(99).default(1),
+  ddTotal: z.coerce.number().nullable().optional(),
+  saltos: z.array(z.string()).nullable().optional(),
+  tempoMetric: z.enum(["TOF", "CRONOMETRO"]).nullable().optional(),
+  extra: z.boolean().default(false),
+});
+
+export async function guardarPassagemRegisto(
   sessaoId: string,
   atletaId: string,
-  serieId: string,
-  metric: "TOF" | "CRONOMETRO",
-  dataStr: string,
-  valor: number | null,
+  chave: string,
+  data: unknown,
 ): Promise<ActionResult> {
-  if (!RE_DATA.test(dataStr)) return { ok: false, error: "Data inválida." };
-  if (metric !== "TOF" && metric !== "CRONOMETRO")
-    return { ok: false, error: "Métrica inválida." };
-  const data = fromDateStr(dataStr);
+  if (!chave) return { ok: false, error: "Sem chave." };
+  const p = passRegistoSchema.safeParse(data);
+  if (!p.success) return { ok: false, error: p.error.issues[0]?.message };
+  const d = p.data;
   try {
-    if (valor == null || Number.isNaN(valor)) {
-      await prisma.tempoSerie.deleteMany({
-        where: { atletaId, serieId, metric, data },
+    if (!d.feito) {
+      await prisma.registoPassagem.deleteMany({
+        where: { sessaoId, atletaId, chave },
       });
     } else {
-      await prisma.tempoSerie.upsert({
-        where: {
-          atletaId_serieId_metric_data: { atletaId, serieId, metric, data },
-        },
-        create: { atletaId, serieId, metric, data, valor, sessaoId },
-        update: { valor, sessaoId },
+      const comum = {
+        rotulo: d.rotulo,
+        formato: d.formato as never,
+        extra: d.extra,
+        serieId: d.serieId ?? null,
+        serieSlot: d.serieSlot ?? null,
+        passagemId: d.passagemId ?? null,
+        vezes: d.vezes,
+        saltos: (d.saltos ?? null) as never,
+        falhou: d.falhou,
+        ddTotal: d.ddTotal ?? null,
+        tempo: d.tempo ?? null,
+        tempoMetric: (d.tempoMetric ?? null) as never,
+      };
+      await prisma.registoPassagem.upsert({
+        where: { sessaoId_atletaId_chave: { sessaoId, atletaId, chave } },
+        create: { sessaoId, atletaId, chave, ...comum },
+        update: comum,
       });
     }
-  } catch {
-    return { ok: false, error: "Erro ao guardar tempo." };
+  } catch (e) {
+    console.error(e);
+    return { ok: false, error: "Erro ao guardar passagem." };
   }
-  revalidatePath(`/sessao/${sessaoId}`);
-  return { ok: true };
-}
-
-export async function guardarMedicao(
-  sessaoId: string,
-  atletaId: string,
-  categoriaId: string,
-  metric: "TOF" | "CRONOMETRO",
-  dataStr: string,
-  valor: number | null,
-): Promise<ActionResult> {
-  if (!RE_DATA.test(dataStr)) return { ok: false, error: "Data inválida." };
-  if (metric !== "TOF" && metric !== "CRONOMETRO")
-    return { ok: false, error: "Métrica inválida." };
-  const data = fromDateStr(dataStr);
-  try {
-    if (valor == null || Number.isNaN(valor)) {
-      await prisma.medicao.deleteMany({
-        where: { atletaId, categoriaId, metric, data },
-      });
-    } else {
-      await prisma.medicao.upsert({
-        where: {
-          atletaId_categoriaId_metric_data: {
-            atletaId,
-            categoriaId,
-            metric,
-            data,
-          },
-        },
-        create: { atletaId, categoriaId, metric, data, valor, sessaoId },
-        update: { valor, sessaoId },
-      });
-    }
-  } catch {
-    return { ok: false, error: "Erro ao guardar medição." };
-  }
-  revalidatePath(`/sessao/${sessaoId}`);
+  // Sem revalidatePath: o cliente já atualiza; evita re-render por cada clique.
   return { ok: true };
 }
