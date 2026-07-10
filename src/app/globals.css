@@ -7,9 +7,14 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+
+  /* Tipografia do handoff "Equipamento" */
   --font-sans: var(--font-sans);
-  --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --font-display: var(--font-display);
+  --font-heading: var(--font-display);
+  --font-black: var(--font-black);
+
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -39,6 +44,31 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+
+  /* Tokens de design "Equipamento" expostos como utilitários
+     (bg-neon, text-gold, border-line, bg-raise, ...) — seguem o tema. */
+  --color-neon: var(--eq-neon);
+  --color-neon-ink: var(--eq-neon-ink);
+  --color-gold: var(--eq-gold);
+  --color-raise: var(--eq-raise);
+  --color-raise-foreground: var(--eq-raise-ink);
+  --color-raise-muted: var(--eq-raise-muted);
+  --color-surface2: var(--eq-surface2);
+  --color-line: var(--eq-line);
+  --color-ink: var(--eq-ink);
+  --color-faint: var(--eq-faint);
+  --color-hoop: var(--eq-hoop);
+  --color-eq-green: var(--eq-green);
+  --color-danger: var(--eq-danger);
+
+  /* Aliases da marca (mantêm compatibilidade com bg-sporting-*) */
+  --color-sporting-green: var(--eq-green);
+  --color-sporting-green-dark: var(--eq-green-dark);
+  --color-sporting-green-light: var(--eq-neon);
+  --color-sporting-gold: var(--eq-gold);
+  --color-sporting-white: #ffffff;
+  --color-sporting-cream: var(--eq-bg);
+
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -48,90 +78,132 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Paleta da marca Sporting CP (ver app-trampolim-plano.md §8).
-   Disponibiliza utilitários como bg-sporting-green, text-sporting-gold, etc. */
-@theme {
-  --color-sporting-green: #006633;
-  --color-sporting-green-dark: #004d26;
-  --color-sporting-green-light: #0a8048;
-  --color-sporting-gold: #d4af37;
-  --color-sporting-white: #ffffff;
-  --color-sporting-cream: #faf8f3;
-}
-
+/* ===================== MODO CLARO ===================== */
 :root {
-  /* Fundo creme, texto verde-escuro, cards brancos */
-  --background: #faf8f3;
-  --foreground: #16261d;
-  --card: #ffffff;
-  --card-foreground: #16261d;
-  --popover: #ffffff;
-  --popover-foreground: #16261d;
-  /* Primário: verde Sporting */
-  --primary: #006633;
+  /* Tokens "Equipamento" — claro (creme/branco, verde Sporting, neon subtil) */
+  --eq-bg: #eeece4;
+  --eq-surface: #ffffff;
+  --eq-surface2: #f4f3ee;
+  --eq-raise: #ecf6ef;
+  --eq-raise-ink: #0e1a14;
+  --eq-raise-muted: #5e7a6b;
+  --eq-ink: #0e1a14;
+  --eq-muted: #7b8079;
+  --eq-faint: #a8ada4;
+  --eq-line: #e5e3db;
+  --eq-green: #00794a;
+  --eq-green-dark: #045c39;
+  --eq-neon: #0a9a5c;
+  --eq-neon-ink: #0a8a52;
+  --eq-gold: #b7841a;
+  --eq-danger: #ce3450;
+  --eq-glow: rgba(10, 154, 92, 0.1);
+  --eq-grid: transparent;
+  --eq-hoop: #00794a;
+  --eq-sidebar1: #ffffff;
+  --eq-sidebar2: #f4f3ee;
+  --eq-sidebar-ink: #1a2620;
+  --eq-sidebar-mut: #7b8079;
+  --eq-crest-badge: #f4f3ee;
+
+  /* Mapeamento shadcn -> tokens "Equipamento" */
+  --background: var(--eq-bg);
+  --foreground: var(--eq-ink);
+  --card: var(--eq-surface);
+  --card-foreground: var(--eq-ink);
+  --popover: var(--eq-surface);
+  --popover-foreground: var(--eq-ink);
+  --primary: var(--eq-green);
   --primary-foreground: #ffffff;
-  --secondary: #eef3ef;
-  --secondary-foreground: #004d26;
-  --muted: #f1eee7;
-  --muted-foreground: #5c6b63;
-  /* Acento dourado */
-  --accent: #f6edd2;
-  --accent-foreground: #5a4710;
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: #e4e1d8;
-  --input: #e4e1d8;
-  --ring: #006633;
-  /* Gráficos: paleta verde → dourado */
-  --chart-1: #006633;
-  --chart-2: #d4af37;
-  --chart-3: #0a8048;
-  --chart-4: #004d26;
+  --secondary: var(--eq-surface2);
+  --secondary-foreground: var(--eq-ink);
+  --muted: var(--eq-surface2);
+  --muted-foreground: var(--eq-muted);
+  --accent: var(--eq-surface2);
+  --accent-foreground: var(--eq-ink);
+  --destructive: var(--eq-danger);
+  --border: var(--eq-line);
+  --input: var(--eq-line);
+  --ring: var(--eq-neon);
+
+  --chart-1: var(--eq-green);
+  --chart-2: var(--eq-gold);
+  --chart-3: var(--eq-neon);
+  --chart-4: var(--eq-green-dark);
   --chart-5: #b8902a;
-  --radius: 0.625rem;
-  /* Sidebar/header: verde Sporting com item ativo dourado */
-  --sidebar: #006633;
-  --sidebar-foreground: #ffffff;
-  --sidebar-primary: #d4af37;
-  --sidebar-primary-foreground: #16261d;
-  --sidebar-accent: #004d26;
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: #0a8048;
-  --sidebar-ring: #d4af37;
+
+  --radius: 0.75rem;
+
+  --sidebar: var(--eq-sidebar1);
+  --sidebar-foreground: var(--eq-sidebar-ink);
+  --sidebar-primary: var(--eq-neon);
+  --sidebar-primary-foreground: #06120c;
+  --sidebar-accent: var(--eq-surface2);
+  --sidebar-accent-foreground: var(--eq-ink);
+  --sidebar-border: var(--eq-line);
+  --sidebar-ring: var(--eq-neon);
 }
 
+/* ===================== MODO ESCURO (sci-fi neon) ===================== */
 .dark {
-  /* Verde profundo */
-  --background: #08160f;
-  --foreground: #f4f2ea;
-  --card: #0f2419;
-  --card-foreground: #f4f2ea;
-  --popover: #0f2419;
-  --popover-foreground: #f4f2ea;
-  --primary: #0a8048;
+  --eq-bg: #06120c;
+  --eq-surface: #0a1b12;
+  --eq-surface2: #0c2018;
+  --eq-raise: #0a1b12;
+  --eq-raise-ink: #ffffff;
+  --eq-raise-muted: #9fe7c4;
+  --eq-ink: #e6f5ec;
+  --eq-muted: #6f9c84;
+  --eq-faint: #46604f;
+  --eq-line: rgba(43, 255, 142, 0.16);
+  --eq-green: #0d6e44;
+  --eq-green-dark: #06351f;
+  --eq-neon: #2bff8e;
+  --eq-neon-ink: #2bff8e;
+  --eq-gold: #ffd24a;
+  --eq-danger: #ff5c7a;
+  --eq-glow: rgba(43, 255, 142, 0.4);
+  --eq-grid: rgba(43, 255, 142, 0.045);
+  --eq-hoop: #2bff8e;
+  --eq-sidebar1: #08160e;
+  --eq-sidebar2: #06120c;
+  --eq-sidebar-ink: #e6f5ec;
+  --eq-sidebar-mut: #6f9c84;
+  --eq-crest-badge: #0c2018;
+
+  --background: var(--eq-bg);
+  --foreground: var(--eq-ink);
+  --card: var(--eq-surface);
+  --card-foreground: var(--eq-ink);
+  --popover: var(--eq-surface);
+  --popover-foreground: var(--eq-ink);
+  --primary: var(--eq-green);
   --primary-foreground: #ffffff;
-  --secondary: #14301f;
-  --secondary-foreground: #f4f2ea;
-  --muted: #14301f;
-  --muted-foreground: #9db3a6;
-  --accent: #2a2412;
-  --accent-foreground: #e9d79a;
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: #d4af37;
-  --chart-1: #0a8048;
-  --chart-2: #d4af37;
+  --secondary: var(--eq-surface2);
+  --secondary-foreground: var(--eq-ink);
+  --muted: var(--eq-surface2);
+  --muted-foreground: var(--eq-muted);
+  --accent: var(--eq-surface2);
+  --accent-foreground: var(--eq-ink);
+  --destructive: var(--eq-danger);
+  --border: var(--eq-line);
+  --input: var(--eq-line);
+  --ring: var(--eq-neon);
+
+  --chart-1: var(--eq-neon);
+  --chart-2: var(--eq-gold);
   --chart-3: #1aa05e;
-  --chart-4: #006633;
+  --chart-4: var(--eq-green);
   --chart-5: #e9d79a;
-  --sidebar: #04120b;
-  --sidebar-foreground: #f4f2ea;
-  --sidebar-primary: #d4af37;
-  --sidebar-primary-foreground: #16261d;
-  --sidebar-accent: #14301f;
-  --sidebar-accent-foreground: #f4f2ea;
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: #d4af37;
+
+  --sidebar: var(--eq-sidebar1);
+  --sidebar-foreground: var(--eq-sidebar-ink);
+  --sidebar-primary: var(--eq-neon);
+  --sidebar-primary-foreground: #06120c;
+  --sidebar-accent: var(--eq-surface2);
+  --sidebar-accent-foreground: var(--eq-ink);
+  --sidebar-border: var(--eq-line);
+  --sidebar-ring: var(--eq-neon);
 }
 
 @layer base {
@@ -140,8 +212,67 @@
   }
   body {
     @apply bg-background text-foreground;
+    font-family: var(--font-sans), system-ui, sans-serif;
+    /* Grelha de fundo subtil (transparente no claro, neon-ténue no escuro) */
+    background-image: repeating-linear-gradient(
+        0deg,
+        var(--eq-grid) 0 1px,
+        transparent 1px 32px
+      ),
+      repeating-linear-gradient(
+        90deg,
+        var(--eq-grid) 0 1px,
+        transparent 1px 32px
+      );
   }
-  html {
-    @apply font-sans;
+}
+
+/* ===================== Utilitários "Equipamento" ===================== */
+@keyframes eqPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
   }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+.animate-eq-pulse {
+  animation: eqPulse 1.5s infinite;
+}
+
+/* Fonte de display (Anton) e mono (IBM Plex Mono) como utilitários */
+.font-display {
+  font-family: var(--font-display), system-ui, sans-serif;
+  font-weight: 400;
+  letter-spacing: 0.4px;
+}
+.font-black-eq {
+  font-family: var(--font-black), system-ui, sans-serif;
+}
+
+/* Riscas do "equipamento" (motivo recorrente) */
+.eq-hoop {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--eq-hoop) 0 14px,
+    transparent 14px 20px
+  );
+}
+.eq-glow {
+  box-shadow: 0 0 18px var(--eq-glow);
+}
+
+/* Campos de número sem setas (subir/descer) — tudo por escrita */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }

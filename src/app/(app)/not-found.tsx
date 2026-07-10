@@ -8,7 +8,7 @@ export default function NotFound() {
         A página ou o registo que procuras não existe.
       </p>
       <Link
-        href="/"
+        href="/inicio"
         className="rounded-md bg-sporting-green px-4 py-2 text-sm font-medium text-white hover:bg-sporting-green-dark"
       >
         Voltar ao início

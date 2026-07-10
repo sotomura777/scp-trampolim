@@ -44,3 +44,6 @@ next-env.d.ts
 
 # permitir o exemplo (sem segredos)
 !.env.example
+
+# artefactos de testes de browser (Playwright MCP)
+/.playwright-mcp/

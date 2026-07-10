@@ -1,9 +1,9 @@
+import Image from "next/image";
 import { cn } from "@/lib/utils";
 
 /**
- * Placeholder textual do logótipo, conforme app-trampolim-plano.md §8.
- * O logótipo oficial do Sporting CP (SVG) deve substituir este componente
- * quando estiver autorizado pelo clube.
+ * Logótipo SCP Trampolim: crest oficial (autorizado pelo clube) + wordmark em Anton.
+ * O crest está em public/scp-crest.svg.
  */
 export function Logo({
   className,
@@ -13,13 +13,18 @@ export function Logo({
   showWordmark?: boolean;
 }) {
   return (
-    <div className={cn("flex items-center gap-2", className)}>
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-sporting-green font-bold text-sporting-white ring-1 ring-sporting-gold/60">
-        SCP
+    <div className={cn("flex items-center gap-3", className)}>
+      <span className="flex size-[42px] shrink-0 items-center justify-center rounded-[9px] border border-line bg-[var(--eq-crest-badge)]">
+        <Image src="/scp-crest.svg" alt="Sporting CP" width={30} height={30} />
       </span>
       {showWordmark && (
-        <span className="text-base font-semibold leading-tight">
-          SCP <span className="text-sporting-gold">Trampolim</span>
+        <span className="min-w-0 leading-tight">
+          <span className="font-display block whitespace-nowrap text-[17px] tracking-wide">
+            SCP <span className="text-neon">TRAMPOLIM</span>
+          </span>
+          <span className="mt-1 block font-mono text-[8.5px] tracking-[2.5px] text-muted-foreground">
+            GESTÃO DE TREINO
+          </span>
         </span>
       )}
     </div>
