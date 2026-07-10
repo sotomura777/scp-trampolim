@@ -25,7 +25,35 @@ function calcular(
   return { xpTotal, nivelAtualId };
 }
 
-/** Recalcula e grava XP/nível de um atleta. */
+/** Regista as conquistas novas e devolve o nível congelado (mais alto
+ *  alguma vez conquistado). Um nível conquistado nunca regride, mesmo que
+ *  os requisitos sejam desmarcados ou alterados depois. */
+async function congelarConquistas(
+  atletaId: string,
+  niveis: { id: string }[],
+  nivelRetratoId: string | null,
+): Promise<string | null> {
+  // Regra dos consecutivos: atingir o nível N conquista 0..N.
+  const idx = nivelRetratoId
+    ? niveis.findIndex((n) => n.id === nivelRetratoId)
+    : -1;
+  if (idx >= 0) {
+    await prisma.nivelConquistado.createMany({
+      data: niveis.slice(0, idx + 1).map((n) => ({ atletaId, nivelId: n.id })),
+      skipDuplicates: true,
+    });
+  }
+  const conquistas = await prisma.nivelConquistado.findMany({
+    where: { atletaId },
+    select: { nivelId: true },
+  });
+  const setC = new Set(conquistas.map((c) => c.nivelId));
+  let maisAlto: string | null = null;
+  for (const n of niveis) if (setC.has(n.id)) maisAlto = n.id;
+  return maisAlto;
+}
+
+/** Recalcula e grava XP/nível de um atleta (nível congelado, não regride). */
 export async function recalcularAtleta(atletaId: string): Promise<void> {
   const [niveis, marcacoes] = await Promise.all([
     prisma.nivel.findMany({
@@ -42,9 +70,10 @@ export async function recalcularAtleta(atletaId: string): Promise<void> {
   ]);
   const marcados = new Set(marcacoes.map((m) => m.requisitoId));
   const { xpTotal, nivelAtualId } = calcular(niveis as never, marcados);
+  const congelado = await congelarConquistas(atletaId, niveis, nivelAtualId);
   await prisma.atleta.update({
     where: { id: atletaId },
-    data: { xpTotal, nivelAtualId },
+    data: { xpTotal, nivelAtualId: congelado },
   });
 }
 
@@ -69,16 +98,15 @@ export async function recalcularTodos(): Promise<void> {
     s.add(m.requisitoId);
     porAtleta.set(m.atletaId, s);
   }
-  await prisma.$transaction(
-    atletas.map((a) => {
-      const { xpTotal, nivelAtualId } = calcular(
-        niveis as never,
-        porAtleta.get(a.id) ?? new Set<string>(),
-      );
-      return prisma.atleta.update({
-        where: { id: a.id },
-        data: { xpTotal, nivelAtualId },
-      });
-    }),
-  );
+  for (const a of atletas) {
+    const { xpTotal, nivelAtualId } = calcular(
+      niveis as never,
+      porAtleta.get(a.id) ?? new Set<string>(),
+    );
+    const congelado = await congelarConquistas(a.id, niveis, nivelAtualId);
+    await prisma.atleta.update({
+      where: { id: a.id },
+      data: { xpTotal, nivelAtualId: congelado },
+    });
+  }
 }
