@@ -1154,3 +1154,88 @@ export async function gerarDoHorario(
     return { ok: false, error: "Erro ao gerar os treinos." };
   }
 }
+
+// ===========================================================================
+// Catálogos para o editor de grupos (diálogo criar/editar sessão)
+// ===========================================================================
+
+export type CatalogosPlaneamento = {
+  saltos: { id: string; codigoFIG: string; nome: string; dd: number }[];
+  passagens: { id: string; nome: string; saltos: string[] }[];
+  medicoes: { id: string; nome: string; saltos: string[] }[];
+  exercicios: {
+    id: string;
+    nome: string;
+    categoria: string | null;
+    series: number | null;
+    reps: string | null;
+    peso: string | null;
+  }[];
+  blocos: { id: string; nome: string; tipo: string; itens: unknown }[];
+};
+
+// Carregados on-demand na primeira abertura do diálogo — antes vinham com a
+// página em cada navegação de semana/dia, mesmo sem abrir nenhum diálogo.
+export async function carregarCatalogos(): Promise<CatalogosPlaneamento> {
+  const [saltos, passagensRaw, medicoesRaw, exercicios, blocos] =
+    await Promise.all([
+      prisma.salto.findMany({
+        orderBy: [{ dd: "asc" }, { nome: "asc" }],
+        select: { id: true, codigoFIG: true, nome: true, dd: true },
+      }),
+      prisma.passagem.findMany({
+        where: { tipo: { not: "MEDICAO" } },
+        orderBy: { nome: "asc" },
+        select: {
+          id: true,
+          nome: true,
+          saltos: {
+            orderBy: { ordem: "asc" },
+            select: { salto: { select: { codigoFIG: true } } },
+          },
+        },
+      }),
+      prisma.passagem.findMany({
+        where: { tipo: "MEDICAO" },
+        orderBy: { nome: "asc" },
+        select: {
+          id: true,
+          nome: true,
+          saltos: {
+            orderBy: { ordem: "asc" },
+            select: { salto: { select: { codigoFIG: true } } },
+          },
+        },
+      }),
+      prisma.exercicio.findMany({
+        orderBy: { nome: "asc" },
+        select: {
+          id: true,
+          nome: true,
+          categoria: true,
+          series: true,
+          reps: true,
+          peso: true,
+        },
+      }),
+      prisma.plano.findMany({
+        orderBy: { nome: "asc" },
+        select: { id: true, nome: true, tipo: true, itens: true },
+      }),
+    ]);
+  const mapPass = (
+    ps: { id: string; nome: string; saltos: { salto: { codigoFIG: string } }[] }[],
+  ) =>
+    ps.map((p) => ({
+      id: p.id,
+      nome: p.nome,
+      saltos: p.saltos.map((s) => s.salto.codigoFIG),
+    }));
+  return {
+    saltos,
+    passagens: mapPass(passagensRaw),
+    medicoes: mapPass(medicoesRaw),
+    exercicios,
+    blocos,
+  };
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import {
   Plus,
@@ -135,6 +135,17 @@ export function GruposEditor({
   );
   const [exCatalogo, setExCatalogo] = useState<ExercicioCat[]>(exercicios);
   const [blocosCat, setBlocosCat] = useState<BlocoPreFeito[]>(blocos);
+  // Os catálogos chegam on-demand (depois do mount) — sincroniza quando
+  // aparecem. Só com conteúdo, para não apagar criações locais entretanto.
+  useEffect(() => {
+    if (passagensCatalogo.length) setCatalogo(passagensCatalogo);
+  }, [passagensCatalogo]);
+  useEffect(() => {
+    if (exercicios.length) setExCatalogo(exercicios);
+  }, [exercicios]);
+  useEffect(() => {
+    if (blocos.length) setBlocosCat(blocos);
+  }, [blocos]);
   const [pending, startTransition] = useTransition();
 
   // Guardar o conteúdo de um bloco como "bloco pré-feito" (modelo Plano).

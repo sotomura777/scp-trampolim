@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -76,6 +76,8 @@ import {
   atualizarRecorrente,
   eliminarRecorrente,
   gerarDoHorario,
+  carregarCatalogos,
+  type CatalogosPlaneamento,
 } from "./actions";
 import {
   criarPeriodo,
@@ -116,18 +118,9 @@ export type SessaoDto = {
   grupos: Grupo[];
 };
 type AtletaOpt = { id: string; nome: string; escalao: string; divisao: string };
-type SaltoOpt = { id: string; codigoFIG: string; nome: string; dd: number };
 type RefOpt = { id: string; nome: string };
-type PassCat = { id: string; nome: string; saltos: string[] };
-type ExercicioCat = {
-  id: string;
-  nome: string;
-  categoria: string | null;
-  series: number | null;
-  reps: string | null;
-  peso: string | null;
-};
-type BlocoPreFeito = { id: string; nome: string; tipo: string; itens: unknown };
+// Os tipos dos catálogos (saltos/passagens/exercícios/blocos) vivem em
+// CatalogosPlaneamento (actions) — carregam-se on-demand.
 export type RecorrenteDto = {
   id: string;
   nome: string;
@@ -192,11 +185,6 @@ export function PlaneamentoClient({
   atleta,
   sessoes,
   atletas,
-  saltos,
-  passagens,
-  medicoes,
-  exercicios,
-  blocos,
   templates,
   recorrentes,
   periodos,
@@ -209,11 +197,6 @@ export function PlaneamentoClient({
   atleta: string;
   sessoes: SessaoDto[];
   atletas: AtletaOpt[];
-  saltos: SaltoOpt[];
-  passagens: PassCat[];
-  medicoes: PassCat[];
-  exercicios: ExercicioCat[];
-  blocos: BlocoPreFeito[];
   templates: RefOpt[];
   recorrentes: RecorrenteDto[];
   periodos: PeriodoLite[];
@@ -223,6 +206,21 @@ export function PlaneamentoClient({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+
+  // Catálogos dos diálogos (saltos/passagens/exercícios/blocos): carregados
+  // uma vez, na primeira abertura do editor — não em cada navegação.
+  const [cat, setCat] = useState<CatalogosPlaneamento | null>(null);
+  const catPedido = useRef(false);
+  function garantirCatalogos() {
+    if (catPedido.current) return;
+    catPedido.current = true;
+    carregarCatalogos()
+      .then(setCat)
+      .catch(() => {
+        catPedido.current = false;
+        toast.error("Não foi possível carregar os catálogos.");
+      });
+  }
 
   const hoje = hojeStr();
   const ref = dataRef;
@@ -444,6 +442,7 @@ export function PlaneamentoClient({
     setFAtletas([]);
     setFGrupos([grupoDefault([])]);
     setFEscalao("TODOS");
+    garantirCatalogos();
     setDialog(true);
   }
   function abrirNovoTemplate() {
@@ -456,6 +455,7 @@ export function PlaneamentoClient({
     setFAtletas([]);
     setFGrupos([grupoDefault([])]);
     setFEscalao("TODOS");
+    garantirCatalogos();
     setDialog(true);
   }
   function abrirEdicao(s: SessaoDto) {
@@ -468,6 +468,7 @@ export function PlaneamentoClient({
     setFGrupos(
       s.grupos.length ? s.grupos.map((g) => ({ ...g })) : [grupoDefault(s.atletasIds)],
     );
+    garantirCatalogos();
     setDialog(true);
   }
 
@@ -1498,16 +1499,21 @@ export function PlaneamentoClient({
                 Cada ginasta pertence a um grupo; cada grupo tem o seu treino
                 completo. Por defeito todos no mesmo grupo.
               </p>
+              {!cat && (
+                <p className="text-xs text-muted-foreground">
+                  A carregar catálogos…
+                </p>
+              )}
               <GruposEditor
                 atletas={fAtletas
                   .map((id) => atletas.find((a) => a.id === id))
                   .filter((a): a is AtletaOpt => !!a)
                   .map((a) => ({ id: a.id, nome: a.nome }))}
-                saltos={saltos}
-                passagensCatalogo={passagens}
-                medicoes={medicoes}
-                exercicios={exercicios}
-                blocos={blocos}
+                saltos={cat?.saltos ?? []}
+                passagensCatalogo={cat?.passagens ?? []}
+                medicoes={cat?.medicoes ?? []}
+                exercicios={cat?.exercicios ?? []}
+                blocos={cat?.blocos ?? []}
                 grupos={fGrupos}
                 onChange={setFGrupos}
               />

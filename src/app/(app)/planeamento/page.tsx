@@ -100,20 +100,9 @@ export default async function PlaneamentoPage({
     templateNome: r.template?.nome ?? null,
   }));
 
-  // Defaults (preenchidos consoante a vista).
+  // Defaults (preenchidos consoante a vista). Os catálogos dos diálogos
+  // (saltos/passagens/exercícios/blocos) carregam-se on-demand no cliente.
   let sessoesDto: SessaoDto[] = [];
-  let saltos: { id: string; codigoFIG: string; nome: string; dd: number }[] = [];
-  let passagensCat: { id: string; nome: string; saltos: string[] }[] = [];
-  let medicoes: { id: string; nome: string; saltos: string[] }[] = [];
-  let exercicios: {
-    id: string;
-    nome: string;
-    categoria: string | null;
-    series: number | null;
-    reps: string | null;
-    peso: string | null;
-  }[] = [];
-  let blocos: { id: string; nome: string; tipo: string; itens: unknown }[] = [];
   let periodosDto: {
     id: string;
     nome: string;
@@ -233,62 +222,11 @@ export default async function PlaneamentoPage({
       }))
       .filter((e) => e.dataFim >= inicio);
   } else {
-    // Vistas Semana/Dia: sessões completas + catálogo para os diálogos + competições.
-    const [
-      sessoes,
-      saltosRaw,
-      passagensRaw,
-      medicoesRaw,
-      exerciciosRaw,
-      blocosRaw,
-      competicoes,
-    ] = await Promise.all([
+    // Vistas Semana/Dia: sessões completas + competições do intervalo.
+    const [sessoes, competicoes] = await Promise.all([
       prisma.sessao.findMany({
         where: { data: { gte: fromDateStr(inicio), lt: fromDateStr(fim) } },
         orderBy: [{ data: "asc" }, { horaInicio: "asc" }],
-      }),
-      prisma.salto.findMany({
-        orderBy: [{ dd: "asc" }, { nome: "asc" }],
-        select: { id: true, codigoFIG: true, nome: true, dd: true },
-      }),
-      prisma.passagem.findMany({
-        where: { tipo: { not: "MEDICAO" } },
-        orderBy: { nome: "asc" },
-        select: {
-          id: true,
-          nome: true,
-          saltos: {
-            orderBy: { ordem: "asc" },
-            select: { salto: { select: { codigoFIG: true } } },
-          },
-        },
-      }),
-      prisma.passagem.findMany({
-        where: { tipo: "MEDICAO" },
-        orderBy: { nome: "asc" },
-        select: {
-          id: true,
-          nome: true,
-          saltos: {
-            orderBy: { ordem: "asc" },
-            select: { salto: { select: { codigoFIG: true } } },
-          },
-        },
-      }),
-      prisma.exercicio.findMany({
-        orderBy: { nome: "asc" },
-        select: {
-          id: true,
-          nome: true,
-          categoria: true,
-          series: true,
-          reps: true,
-          peso: true,
-        },
-      }),
-      prisma.plano.findMany({
-        orderBy: { nome: "asc" },
-        select: { id: true, nome: true, tipo: true, itens: true },
       }),
       prisma.competicao.findMany({
         where: { dataInicio: { lt: fromDateStr(fim) } },
@@ -325,19 +263,6 @@ export default async function PlaneamentoPage({
         (s.atletasIds ?? []) as unknown as string[],
       ),
     }));
-    saltos = saltosRaw;
-    const mapPass = (
-      ps: { id: string; nome: string; saltos: { salto: { codigoFIG: string } }[] }[],
-    ) =>
-      ps.map((p) => ({
-        id: p.id,
-        nome: p.nome,
-        saltos: p.saltos.map((s) => s.salto.codigoFIG),
-      }));
-    passagensCat = mapPass(passagensRaw);
-    medicoes = mapPass(medicoesRaw);
-    exercicios = exerciciosRaw;
-    blocos = blocosRaw;
   }
 
   return (
@@ -347,11 +272,6 @@ export default async function PlaneamentoPage({
       atleta={atleta}
       sessoes={sessoesDto}
       atletas={atletas}
-      saltos={saltos}
-      passagens={passagensCat}
-      medicoes={medicoes}
-      exercicios={exercicios}
-      blocos={blocos}
       templates={templates}
       recorrentes={recorrentes}
       periodos={periodosDto}

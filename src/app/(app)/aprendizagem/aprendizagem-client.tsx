@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -79,7 +79,15 @@ type Etapa = {
 };
 type RamoFluxo = { ramo: number; etapas: Etapa[] };
 type Seccao = { secao: number; ramos: RamoFluxo[] };
-type Salto = {
+// Lista leve (pesquisa/navegação) — o fluxo só vem para o salto selecionado.
+type SaltoLite = {
+  id: string;
+  codigoFIG: string;
+  nome: string;
+  grupo: string;
+  temFluxo: boolean;
+};
+type SaltoSel = {
   id: string;
   codigoFIG: string;
   nome: string;
@@ -112,24 +120,28 @@ function barraPct(n: number): string {
 // Máximo de saltos mostrados numa pesquisa (evita listas enormes).
 const LIMITE_LISTA = 8;
 
-export function AprendizagemClient({ saltos }: { saltos: Salto[] }) {
+export function AprendizagemClient({
+  saltos,
+  sel,
+}: {
+  saltos: SaltoLite[];
+  sel: SaltoSel | null;
+}) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const searchParams = useSearchParams();
   const [query, setQuery] = useState("");
-  const saltoParam = searchParams.get("salto");
   const voltarAtleta = searchParams.get("voltarAtleta");
-  const comFluxoInicial = saltos.find((s) => s.etapas.length > 0)?.id ?? null;
-  const inicial =
-    saltoParam && saltos.some((s) => s.id === saltoParam)
-      ? saltoParam
-      : comFluxoInicial;
-  const [selId, setSelId] = useState<string | null>(inicial);
+  // O salto selecionado vem do servidor (?salto=) — selecionar navega.
+  const selId = sel?.id ?? null;
   const [addSalto, setAddSalto] = useState(false);
   const [qAdd, setQAdd] = useState("");
-  const [notas, setNotas] = useState(
-    saltos.find((s) => s.id === inicial)?.notasAprendizagem ?? "",
-  );
+  const [notas, setNotas] = useState(sel?.notasAprendizagem ?? "");
+  // Re-sincroniza as notas quando muda o salto selecionado.
+  useEffect(() => {
+    setNotas(sel?.notasAprendizagem ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel?.id]);
 
   const [blocoOpen, setBlocoOpen] = useState(false);
   const [blocoEtapaId, setBlocoEtapaId] = useState<string | null>(null);
@@ -156,12 +168,10 @@ export function AprendizagemClient({ saltos }: { saltos: Salto[] }) {
     });
   }
 
-  const sel = saltos.find((s) => s.id === selId) ?? null;
-
   const comFluxo = useMemo(() => {
     const q = query.trim().toLowerCase();
     return saltos.filter((s) => {
-      if (s.etapas.length === 0 && s.id !== selId) return false;
+      if (!s.temFluxo && s.id !== selId) return false;
       if (!q) return true;
       return `${s.codigoFIG} ${s.nome} ${s.grupo}`.toLowerCase().includes(q);
     });
@@ -203,8 +213,10 @@ export function AprendizagemClient({ saltos }: { saltos: Salto[] }) {
   }, [sel]);
 
   function selecionar(id: string) {
-    setSelId(id);
-    setNotas(saltos.find((s) => s.id === id)?.notasAprendizagem ?? "");
+    // Navega: o servidor carrega o fluxo do salto escolhido.
+    const qs = new URLSearchParams({ salto: id });
+    if (voltarAtleta) qs.set("voltarAtleta", voltarAtleta);
+    router.push(`/aprendizagem?${qs.toString()}`);
   }
   function run(fn: () => Promise<{ ok: boolean; error?: string }>, msg?: string) {
     startTransition(async () => {
@@ -361,7 +373,6 @@ export function AprendizagemClient({ saltos }: { saltos: Salto[] }) {
                         )
                       ) {
                         run(() => eliminarFluxoSalto(s.id), "Fluxo eliminado.");
-                        if (s.id === selId) setSelId(null);
                       }
                     }}
                     aria-label="Eliminar fluxo"
