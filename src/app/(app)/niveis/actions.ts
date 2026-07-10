@@ -55,6 +55,7 @@ export async function criarNivel(data: unknown): Promise<ActionResult> {
       },
     });
   } catch (e) {
+    console.error(e);
     const msg = e instanceof Error ? e.message : String(e);
     if (msg.toLowerCase().includes("unique"))
       return { ok: false, error: "Já existe um nível com esse número." };
@@ -68,7 +69,8 @@ export async function eliminarNivel(id: string): Promise<ActionResult> {
   try {
     await prisma.nivel.delete({ where: { id } });
     await recalcularTodos();
-  } catch {
+  } catch (e) {
+    console.error(e);
     return { ok: false, error: "Erro ao eliminar nível." };
   }
   revalidatePath("/niveis");
@@ -85,6 +87,7 @@ export async function atualizarNivel(
   try {
     await prisma.nivel.update({ where: { id }, data: parsed.data });
   } catch (e) {
+    console.error(e);
     return { ok: false, error: mensagemErro(e) };
   }
   revalidatePath("/niveis");
@@ -95,32 +98,32 @@ export async function atualizarNivel(
 
 const requisitoSchema = z
   .object({
-    tipo: z.enum(["SALTO", "SERIE_DD"], { message: "Tipo inválido" }),
+    tipo: z.enum(["SALTO", "SERIE_DD", "SERIE_DEFINIDA"], {
+      message: "Tipo inválido",
+    }),
     obrigatorio: z.boolean(),
-    descricao: z.string().trim().min(1, "Descrição obrigatória").max(300),
+    // Descrição é opcional: para salto/série definida usa-se o nome; para DD
+    // constrói-se automaticamente se ficar vazia.
+    descricao: z.string().trim().max(300).optional().default(""),
     xp: z.coerce
       .number({ message: "XP tem de ser um número" })
       .int("XP tem de ser inteiro")
       .min(0, "XP não pode ser negativo")
       .max(1000),
     saltoId: z.string().nullable().optional(),
+    serieId: z.string().nullable().optional(),
     ddMinima: z.coerce.number().min(0).max(30).nullable().optional(),
     numSaltosSerie: z.coerce.number().int().min(1).max(50).nullable().optional(),
   })
   .superRefine((val, ctx) => {
     if (val.tipo === "SALTO" && !val.saltoId) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Escolhe um salto",
-        path: ["saltoId"],
-      });
+      ctx.addIssue({ code: "custom", message: "Escolhe um salto", path: ["saltoId"] });
+    }
+    if (val.tipo === "SERIE_DEFINIDA" && !val.serieId) {
+      ctx.addIssue({ code: "custom", message: "Escolhe uma série", path: ["serieId"] });
     }
     if (val.tipo === "SERIE_DD" && (val.ddMinima == null || val.ddMinima <= 0)) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Define a DD mínima",
-        path: ["ddMinima"],
-      });
+      ctx.addIssue({ code: "custom", message: "Define a DD mínima", path: ["ddMinima"] });
     }
   });
 
@@ -129,15 +132,29 @@ function dadosRequisito(v: z.infer<typeof requisitoSchema>) {
   const base = {
     tipo: v.tipo,
     obrigatorio: v.obrigatorio,
-    descricao: v.descricao,
+    descricao: v.descricao ?? "",
     xp: v.xp,
   };
-  if (v.tipo === "SALTO") {
-    return { ...base, saltoId: v.saltoId!, ddMinima: null, numSaltosSerie: null };
-  }
+  if (v.tipo === "SALTO")
+    return {
+      ...base,
+      saltoId: v.saltoId!,
+      serieId: null,
+      ddMinima: null,
+      numSaltosSerie: null,
+    };
+  if (v.tipo === "SERIE_DEFINIDA")
+    return {
+      ...base,
+      saltoId: null,
+      serieId: v.serieId!,
+      ddMinima: null,
+      numSaltosSerie: null,
+    };
   return {
     ...base,
     saltoId: null,
+    serieId: null,
     ddMinima: v.ddMinima!,
     numSaltosSerie: v.numSaltosSerie ?? null,
   };
@@ -156,6 +173,7 @@ export async function criarRequisito(
     });
     await recalcularTodos();
   } catch (e) {
+    console.error(e);
     return { ok: false, error: mensagemErro(e) };
   }
   revalidatePath("/niveis");
@@ -176,6 +194,7 @@ export async function atualizarRequisito(
     });
     await recalcularTodos();
   } catch (e) {
+    console.error(e);
     return { ok: false, error: mensagemErro(e) };
   }
   revalidatePath("/niveis");
@@ -187,6 +206,7 @@ export async function eliminarRequisito(id: string): Promise<ActionResult> {
     await prisma.requisitoNivel.delete({ where: { id } });
     await recalcularTodos();
   } catch (e) {
+    console.error(e);
     return { ok: false, error: mensagemErro(e) };
   }
   revalidatePath("/niveis");

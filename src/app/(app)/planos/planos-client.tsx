@@ -3,29 +3,13 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import {
-  Plus,
-  Pencil,
-  Trash2,
-  Search,
-  Star,
-  Clock,
-  ArrowUp,
-  ArrowDown,
-  X,
-} from "lucide-react";
-import { PageHeader } from "@/components/page-header";
+import { Trash2, ClipboardList, Plus, ChevronDown, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -37,662 +21,387 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { TIPO_PLANO_LABEL } from "@/lib/labels";
+import { cn } from "@/lib/utils";
 import {
-  criarPlano,
-  atualizarPlano,
-  eliminarPlano,
-  alternarFavoritoPlano,
-} from "./actions";
+  BlocoExercicios,
+  ListaPassagens,
+  type PassCat,
+  type ExercicioCat,
+} from "../planeamento/grupos-editor";
+import { type ExercicioPlan, type PassagemPlan } from "../planeamento/grupos";
+import {
+  criarBloco,
+  atualizarBloco,
+  eliminarBloco,
+  criarExercicioRapido,
+  criarPassagemRapida,
+} from "../planeamento/actions";
 
-type RefItem = {
-  kind: "serie" | "passagem";
-  refId: string;
-  nome: string;
-  vezes: number;
-  notas?: string;
-};
-type TextoItem = { kind: "texto"; texto: string; detalhe?: string };
-type Item = RefItem | TextoItem;
-type PlanoDto = {
-  id: string;
-  tipo: string;
-  nome: string;
-  descricao: string | null;
-  duracaoMin: number | null;
-  favorito: boolean;
-  tags: string | null;
-  itens: Item[];
-};
-type RefOpt = { id: string; nome: string; ddTotal: number };
+type SaltoOpt = { id: string; codigoFIG: string; nome: string; dd: number };
+type Bloco = { id: string; nome: string; tipo: string; itens: unknown[] };
 
-const TIPOS = Object.keys(TIPO_PLANO_LABEL);
-const FORM_VAZIO = {
-  tipo: "TRAMPOLIM",
-  nome: "",
-  descricao: "",
-  duracaoMin: "",
-  tags: "",
-  favorito: false,
-};
+const TIPOS = [
+  { v: "AQUECIMENTO", label: "Aquecimento" },
+  { v: "TRAMPOLIM", label: "Trampolim" },
+  { v: "PREP_FISICA", label: "Preparação física" },
+  { v: "ALONGAMENTO", label: "Alongamentos" },
+];
+const TIPO_LABEL: Record<string, string> = Object.fromEntries(
+  TIPOS.map((t) => [t.v, t.label]),
+);
+TIPO_LABEL.PASSAGEM_TECNICA = "Passagem técnica (antigo)";
+const ORDEM = TIPOS.map((t) => t.v);
 
-function splitTags(tags: string | null): string[] {
-  return tags ? tags.split(",").map((t) => t.trim()).filter(Boolean) : [];
+function descreveItem(it: Record<string, unknown>): string {
+  const formato = it.formato as string | undefined;
+  if (formato === "SERIE") return `F${it.slot ?? 1}`;
+  if (formato === "PARTE_SERIE")
+    return `F${it.slot ?? 1} · saltos ${it.parteInicio ?? 1}–${it.parteFim ?? "?"}`;
+  // exercício (com sets) ou passagem do catálogo / medição
+  const nome = (it.nome as string) ?? (it.texto as string) ?? "(item)";
+  if (Array.isArray(it.sets) && it.sets.length) {
+    const sets = (it.sets as { reps?: number; peso?: number }[])
+      .map((s) => `${s.reps ?? "?"}×${s.peso ?? 0}kg`)
+      .join(", ");
+    return `${nome} · ${sets}`;
+  }
+  return nome;
 }
 
 export function PlanosClient({
   planos,
-  series,
+  saltos,
   passagens,
+  medicoes,
+  exercicios,
 }: {
-  planos: PlanoDto[];
-  series: RefOpt[];
-  passagens: RefOpt[];
+  planos: Bloco[];
+  saltos: SaltoOpt[];
+  passagens: PassCat[];
+  medicoes: PassCat[];
+  exercicios: ExercicioCat[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [lista, setLista] = useState<Bloco[]>(planos);
+  const [aberto, setAberto] = useState<string | null>(null);
 
-  const [query, setQuery] = useState("");
-  const [tipoFiltro, setTipoFiltro] = useState("TODOS");
-  const [soFavoritos, setSoFavoritos] = useState(false);
+  // Catálogos em estado (crescem ao criar)
+  const [passCat, setPassCat] = useState<PassCat[]>(passagens);
+  const [exCat, setExCat] = useState<ExercicioCat[]>(exercicios);
+  const catMap = useMemo(
+    () => new Map([...passCat, ...medicoes].map((c) => [c.id, c])),
+    [passCat, medicoes],
+  );
+  const saltosPorId = useMemo(
+    () => new Map([...passCat, ...medicoes].map((c) => [c.id, c.saltos])),
+    [passCat, medicoes],
+  );
 
+  // Diálogo de criação/edição
   const [dialog, setDialog] = useState(false);
-  const [aEditar, setAEditar] = useState<PlanoDto | null>(null);
-  const [form, setForm] = useState<typeof FORM_VAZIO>(FORM_VAZIO);
-  const [itens, setItens] = useState<Item[]>([]);
-  const [pickerQuery, setPickerQuery] = useState("");
+  const [editId, setEditId] = useState<string | null>(null);
+  const [tipo, setTipo] = useState("AQUECIMENTO");
+  const [nome, setNome] = useState("");
+  const [exVal, setExVal] = useState<ExercicioPlan[]>([]);
+  const [passVal, setPassVal] = useState<PassagemPlan[]>([]);
 
-  const isTramp = form.tipo === "TRAMPOLIM";
-
-  const filtrados = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return planos.filter((p) => {
-      if (tipoFiltro !== "TODOS" && p.tipo !== tipoFiltro) return false;
-      if (soFavoritos && !p.favorito) return false;
-      if (!q) return true;
-      const textoItens = p.itens
-        .map((it) => (it.kind === "texto" ? it.texto : it.nome))
-        .join(" ");
-      return [p.nome, p.descricao ?? "", p.tags ?? "", textoItens]
-        .join(" ")
-        .toLowerCase()
-        .includes(q);
+  function criarExercicio(
+    n: string,
+    categoria: string,
+    series: number | null,
+    reps: string | null,
+    peso: string | null,
+  ): Promise<ExercicioCat | null> {
+    return new Promise((resolve) => {
+      startTransition(async () => {
+        const res = await criarExercicioRapido(n, { categoria, series, reps, peso });
+        if (res.ok && res.id) {
+          const novo: ExercicioCat = { id: res.id, nome: n, categoria, series, reps, peso };
+          setExCat((c) => [...c, novo].sort((a, b) => a.nome.localeCompare(b.nome)));
+          resolve(novo);
+        } else {
+          toast.error(res.error ?? "Erro.");
+          resolve(null);
+        }
+      });
     });
-  }, [planos, query, tipoFiltro, soFavoritos]);
+  }
+  function criarPassagem(n: string, sel: SaltoOpt[]): Promise<PassCat | null> {
+    return new Promise((resolve) => {
+      startTransition(async () => {
+        const res = await criarPassagemRapida(n, sel.map((s) => s.id));
+        if (res.ok && res.id) {
+          const nova: PassCat = { id: res.id, nome: res.nome ?? n, saltos: sel.map((s) => s.codigoFIG) };
+          setPassCat((c) => [...c, nova].sort((a, b) => a.nome.localeCompare(b.nome)));
+          resolve(nova);
+        } else {
+          toast.error(res.error ?? "Erro.");
+          resolve(null);
+        }
+      });
+    });
+  }
 
-  const fontePicker = useMemo(() => {
-    if (!isTramp) return [];
-    const todos = [
-      ...series.map((s) => ({ kind: "serie" as const, ...s })),
-      ...passagens.map((p) => ({ kind: "passagem" as const, ...p })),
-    ];
-    const q = pickerQuery.trim().toLowerCase();
-    return q ? todos.filter((o) => o.nome.toLowerCase().includes(q)) : todos;
-  }, [isTramp, series, passagens, pickerQuery]);
-
-  function abrirNovo() {
-    setAEditar(null);
-    setForm(FORM_VAZIO);
-    setItens([]);
-    setPickerQuery("");
+  function abrirCriar() {
+    setEditId(null);
+    setTipo("AQUECIMENTO");
+    setNome("");
+    setExVal([]);
+    setPassVal([]);
     setDialog(true);
   }
-  function abrirEdicao(p: PlanoDto) {
-    setAEditar(p);
-    setForm({
-      tipo: p.tipo,
-      nome: p.nome,
-      descricao: p.descricao ?? "",
-      duracaoMin: p.duracaoMin != null ? String(p.duracaoMin) : "",
-      tags: splitTags(p.tags).join(", "),
-      favorito: p.favorito,
-    });
-    setItens(p.itens.map((it) => ({ ...it })));
-    setPickerQuery("");
+  function abrirEditar(b: Bloco) {
+    setEditId(b.id);
+    setTipo(b.tipo);
+    setNome(b.nome);
+    if (b.tipo === "TRAMPOLIM") {
+      setPassVal((b.itens as PassagemPlan[]) ?? []);
+      setExVal([]);
+    } else {
+      setExVal((b.itens as ExercicioPlan[]) ?? []);
+      setPassVal([]);
+    }
     setDialog(true);
   }
-
-  function mudarTipo(v: string) {
-    const novo = v || "TRAMPOLIM";
-    const cruza = (form.tipo === "TRAMPOLIM") !== (novo === "TRAMPOLIM");
-    setForm({ ...form, tipo: novo });
-    if (cruza) setItens([]);
-  }
-
-  function addRef(o: { kind: "serie" | "passagem"; id: string; nome: string }) {
-    setItens((prev) => [
-      ...prev,
-      { kind: o.kind, refId: o.id, nome: o.nome, vezes: 1 },
-    ]);
-  }
-  function addTexto() {
-    setItens((prev) => [...prev, { kind: "texto", texto: "", detalhe: "" }]);
-  }
-  function remover(i: number) {
-    setItens((prev) => prev.filter((_, idx) => idx !== i));
-  }
-  function mover(i: number, dir: -1 | 1) {
-    setItens((prev) => {
-      const j = i + dir;
-      if (j < 0 || j >= prev.length) return prev;
-      const copia = [...prev];
-      [copia[i], copia[j]] = [copia[j], copia[i]];
-      return copia;
-    });
-  }
-  function setItem(
-    i: number,
-    patch: Partial<{
-      vezes: number;
-      texto: string;
-      detalhe: string;
-      nome: string;
-      notas: string;
-    }>,
-  ) {
-    setItens((prev) =>
-      prev.map((it, idx) => (idx === i ? ({ ...it, ...patch } as Item) : it)),
-    );
-  }
-
   function guardar() {
-    const itensLimpos = itens.filter((it) =>
-      it.kind === "texto" ? it.texto.trim() !== "" : true,
-    );
-    const payload = {
-      tipo: form.tipo,
-      nome: form.nome,
-      descricao: form.descricao.trim() || null,
-      duracaoMin: form.duracaoMin.trim() === "" ? null : form.duracaoMin,
-      tags: form.tags.trim() || null,
-      favorito: form.favorito,
-      itens: itensLimpos,
-    };
+    const itens = tipo === "TRAMPOLIM" ? passVal : exVal;
+    if (!nome.trim()) {
+      toast.error("Dá um nome ao bloco.");
+      return;
+    }
+    if (itens.length === 0) {
+      toast.error("Bloco vazio.");
+      return;
+    }
     startTransition(async () => {
-      const res = aEditar
-        ? await atualizarPlano(aEditar.id, payload)
-        : await criarPlano(payload);
-      if (res.ok) {
-        toast.success(aEditar ? "Plano atualizado." : "Plano criado.");
-        setDialog(false);
-        router.refresh();
+      if (editId) {
+        const res = await atualizarBloco(editId, nome.trim(), tipo, itens);
+        if (res.ok) {
+          setLista((l) =>
+            l.map((b) =>
+              b.id === editId ? { ...b, nome: nome.trim(), tipo, itens } : b,
+            ),
+          );
+          toast.success("Bloco atualizado.");
+          setDialog(false);
+          router.refresh();
+        } else toast.error(res.error ?? "Erro.");
       } else {
-        toast.error(res.error ?? "Erro ao guardar.");
+        const res = await criarBloco(nome.trim(), tipo, itens);
+        if (res.ok && res.id) {
+          setLista((l) => [
+            ...l,
+            { id: res.id!, nome: nome.trim(), tipo, itens },
+          ]);
+          toast.success("Bloco criado.");
+          setDialog(false);
+          router.refresh();
+        } else toast.error(res.error ?? "Erro.");
       }
     });
   }
-  function eliminar(p: PlanoDto) {
-    if (!confirm(`Eliminar o plano "${p.nome}"?`)) return;
+  function remover(id: string) {
+    if (!confirm("Eliminar este bloco?")) return;
     startTransition(async () => {
-      const res = await eliminarPlano(p.id);
+      const res = await eliminarBloco(id);
       if (res.ok) {
-        toast.success("Plano eliminado.");
+        setLista((l) => l.filter((b) => b.id !== id));
+        toast.success("Bloco eliminado.");
         router.refresh();
-      } else toast.error(res.error ?? "Erro ao eliminar.");
+      } else toast.error(res.error ?? "Erro.");
     });
   }
-  function toggleFav(p: PlanoDto) {
-    startTransition(async () => {
-      const res = await alternarFavoritoPlano(p.id, !p.favorito);
-      if (res.ok) router.refresh();
-      else toast.error(res.error ?? "Erro.");
-    });
-  }
+
+  // Só os tipos atuais (PASSAGEM_TECNICA é antigo e não se mostra).
+  const tipos = ORDEM.filter((t) => lista.some((b) => b.tipo === t));
 
   return (
-    <div>
-      <PageHeader
-        title="Planos"
-        description="Planos de treino — Trampolim usa séries/passagens; restantes, exercícios escritos no momento"
-      >
-        <Button onClick={abrirNovo}>
-          <Plus className="size-4" />
-          Novo plano
-        </Button>
-      </PageHeader>
-
-      {/* Filtros */}
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Button
-          variant={tipoFiltro === "TODOS" ? "default" : "outline"}
-          size="sm"
-          onClick={() => setTipoFiltro("TODOS")}
-        >
-          Todos
-        </Button>
-        {TIPOS.map((t) => (
-          <Button
-            key={t}
-            variant={tipoFiltro === t ? "default" : "outline"}
-            size="sm"
-            onClick={() => setTipoFiltro(t)}
-          >
-            {TIPO_PLANO_LABEL[t]}
-          </Button>
-        ))}
-        <Button
-          variant={soFavoritos ? "default" : "outline"}
-          size="sm"
-          onClick={() => setSoFavoritos((v) => !v)}
-        >
-          <Star className={cn("size-4", soFavoritos && "fill-current")} />
-          Favoritos
+    <div className="flex max-w-[900px] flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="font-display text-[26px] uppercase leading-none">
+            Blocos pré-feitos
+          </h1>
+          <p className="mt-2 max-w-[600px] text-sm text-muted-foreground">
+            Blocos reutilizáveis de aquecimento, trampolim, preparação física e
+            alongamentos. Cria-os aqui ou no editor de treino, e insere-os com
+            &quot;Inserir bloco&quot;.
+          </p>
+        </div>
+        <Button onClick={abrirCriar}>
+          <Plus className="size-4" /> Criar bloco
         </Button>
       </div>
 
-      <div className="relative mb-4 max-w-sm">
-        <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          placeholder="Pesquisar planos..."
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="pl-8"
-        />
-      </div>
-
-      {filtrados.length === 0 ? (
-        <p className="py-12 text-center text-sm text-muted-foreground">
-          {planos.length === 0
-            ? "Ainda não há planos."
-            : "Nenhum plano corresponde aos filtros."}
-        </p>
+      {lista.length === 0 ? (
+        <div className="rounded-[14px] border border-dashed border-line py-10 text-center text-sm text-muted-foreground">
+          <ClipboardList className="mx-auto mb-2 size-6 opacity-50" />
+          Ainda não há blocos pré-feitos.
+        </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {filtrados.map((p) => (
-            <Card key={p.id}>
-              <CardHeader>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="secondary">
-                      {TIPO_PLANO_LABEL[p.tipo] ?? p.tipo}
-                    </Badge>
-                    <span className="font-semibold">{p.nome}</span>
-                    {p.duracaoMin != null && (
-                      <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <Clock className="size-3.5" />
-                        {p.duracaoMin} min
-                      </span>
+        tipos.map((t) => (
+          <div key={t}>
+            <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+              {TIPO_LABEL[t] ?? t}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              {lista
+                .filter((b) => b.tipo === t)
+                .map((b) => (
+                  <div
+                    key={b.id}
+                    className="rounded-[12px] border border-line bg-card"
+                  >
+                    <div className="flex items-center gap-2 px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAberto((a) => (a === b.id ? null : b.id))
+                        }
+                        className="flex flex-1 items-center gap-2 text-left"
+                      >
+                        <ChevronDown
+                          className={cn(
+                            "size-4 shrink-0 text-muted-foreground transition-transform",
+                            aberto === b.id && "rotate-180",
+                          )}
+                        />
+                        <span className="text-sm font-medium">{b.nome}</span>
+                        <span className="font-mono text-[10px] text-muted-foreground">
+                          {b.itens.length}{" "}
+                          {b.itens.length === 1 ? "item" : "itens"}
+                        </span>
+                      </button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8"
+                        onClick={() => abrirEditar(b)}
+                        disabled={pending}
+                        aria-label="Editar"
+                      >
+                        <Pencil className="size-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8"
+                        onClick={() => remover(b.id)}
+                        disabled={pending}
+                        aria-label="Eliminar"
+                      >
+                        <Trash2 className="size-4 text-destructive" />
+                      </Button>
+                    </div>
+                    {aberto === b.id && (
+                      <ol className="space-y-0.5 border-t border-line px-3 py-2">
+                        {b.itens.length === 0 ? (
+                          <li className="text-sm text-muted-foreground">
+                            Sem itens.
+                          </li>
+                        ) : (
+                          (b.itens as Record<string, unknown>[]).map((it, i) => {
+                            const saltosIt = it.passagemId
+                              ? (saltosPorId.get(it.passagemId as string) ?? [])
+                              : [];
+                            return (
+                              <li key={i} className="text-[13px]">
+                                <span className="mr-1.5 font-mono text-[10px] text-muted-foreground">
+                                  {i + 1}.
+                                </span>
+                                {descreveItem(it)}
+                                {saltosIt.length > 0 && (
+                                  <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                                    — {saltosIt.join(" ")}
+                                  </span>
+                                )}
+                              </li>
+                            );
+                          })
+                        )}
+                      </ol>
                     )}
                   </div>
-                  <div className="flex shrink-0 gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-7"
-                      onClick={() => toggleFav(p)}
-                      aria-label="Favorito"
-                    >
-                      <Star
-                        className={cn(
-                          "size-4",
-                          p.favorito
-                            ? "fill-sporting-gold text-sporting-gold"
-                            : "text-muted-foreground",
-                        )}
-                      />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-7"
-                      onClick={() => abrirEdicao(p)}
-                      aria-label="Editar"
-                    >
-                      <Pencil className="size-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-7"
-                      onClick={() => eliminar(p)}
-                      aria-label="Eliminar"
-                    >
-                      <Trash2 className="size-4 text-destructive" />
-                    </Button>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {p.itens.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    Sem conteúdo.
-                  </p>
-                ) : (
-                  <ol className="space-y-1 text-sm">
-                    {p.itens.map((it, i) => (
-                      <li key={i} className="flex items-baseline gap-2">
-                        <span className="text-xs text-muted-foreground">
-                          {i + 1}.
-                        </span>
-                        {it.kind === "texto" ? (
-                          <span>
-                            {it.texto}
-                            {it.detalhe ? (
-                              <span className="text-muted-foreground">
-                                {" "}
-                                — {it.detalhe}
-                              </span>
-                            ) : null}
-                          </span>
-                        ) : (
-                          <span>
-                            <Badge variant="outline" className="mr-1 text-xs">
-                              {it.kind === "serie" ? "Série" : "Passagem"}
-                            </Badge>
-                            {it.nome}
-                            <span className="font-medium text-muted-foreground">
-                              {" "}
-                              ×{it.vezes}
-                            </span>
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-                {splitTags(p.tags).length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {splitTags(p.tags).map((t) => (
-                      <Badge key={t} variant="outline" className="text-xs">
-                        {t}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+                ))}
+            </div>
+          </div>
+        ))
       )}
 
-      <p className="mt-4 text-xs text-muted-foreground">
-        {filtrados.length} de {planos.length} planos
-      </p>
-
-      {/* Dialog construtor */}
+      {/* Diálogo criar bloco */}
       <Dialog open={dialog} onOpenChange={setDialog}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-3xl">
           <DialogHeader>
-            <DialogTitle>{aEditar ? "Editar plano" : "Novo plano"}</DialogTitle>
-            <DialogDescription>
-              {isTramp
-                ? "Plano de trampolim: vai buscar séries e passagens criadas."
-                : "Escreve os exercícios deste plano, linha a linha."}
-            </DialogDescription>
+            <DialogTitle>
+              {editId ? "Editar bloco" : "Criar bloco pré-feito"}
+            </DialogTitle>
           </DialogHeader>
-
           <div className="grid gap-4">
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
                 <Label>Tipo</Label>
-                <Select value={form.tipo} onValueChange={(v) => mudarTipo(v ?? "")}>
+                <Select
+                  items={TIPOS.map((t) => ({ value: t.v, label: t.label }))}
+                  value={tipo}
+                  onValueChange={(v) => setTipo(v ?? "AQUECIMENTO")}
+                >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {TIPOS.map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {TIPO_PLANO_LABEL[t]}
+                      <SelectItem key={t.v} value={t.v}>
+                        {t.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-              <div className="grid gap-2 sm:col-span-2">
-                <Label htmlFor="plano-nome">Nome</Label>
+              <div className="grid gap-2">
+                <Label htmlFor="bnome">Nome</Label>
                 <Input
-                  id="plano-nome"
-                  value={form.nome}
-                  onChange={(e) => setForm({ ...form, nome: e.target.value })}
-                  placeholder="ex.: Plano trampolim — base"
+                  id="bnome"
+                  value={nome}
+                  onChange={(e) => setNome(e.target.value)}
+                  placeholder="ex.: Aquecimento padrão"
                 />
               </div>
             </div>
 
-            {/* Itens */}
-            {isTramp ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="flex flex-col rounded-md border">
-                  <div className="border-b p-2">
-                    <div className="relative">
-                      <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        placeholder="Procurar série/passagem..."
-                        value={pickerQuery}
-                        onChange={(e) => setPickerQuery(e.target.value)}
-                        className="pl-8"
-                      />
-                    </div>
-                  </div>
-                  <div className="max-h-60 overflow-y-auto p-1">
-                    {fontePicker.map((o) => (
-                      <button
-                        key={`${o.kind}-${o.id}`}
-                        type="button"
-                        onClick={() => addRef(o)}
-                        className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <Badge variant="outline" className="text-[10px]">
-                            {o.kind === "serie" ? "Série" : "Passagem"}
-                          </Badge>
-                          <span className="truncate">{o.nome}</span>
-                        </span>
-                        <span className="shrink-0 tabular-nums text-muted-foreground">
-                          {o.ddTotal.toFixed(1)}
-                        </span>
-                      </button>
-                    ))}
-                    {fontePicker.length === 0 && (
-                      <p className="p-3 text-center text-sm text-muted-foreground">
-                        Sem séries/passagens. Cria-as primeiro.
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-col rounded-md border">
-                  <div className="border-b p-2 text-sm font-medium">
-                    Conteúdo ({itens.length})
-                  </div>
-                  <div className="max-h-60 overflow-y-auto p-1">
-                    {itens.length === 0 ? (
-                      <p className="p-3 text-center text-sm text-muted-foreground">
-                        Adiciona séries/passagens à esquerda.
-                      </p>
-                    ) : (
-                      itens.map((it, i) =>
-                        it.kind === "texto" ? null : (
-                          <div
-                            key={i}
-                            className="flex items-center gap-1 rounded px-2 py-1 text-sm"
-                          >
-                            <span className="min-w-0 flex-1 truncate">
-                              {it.nome}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              ×
-                            </span>
-                            <Input
-                              type="number"
-                              min="1"
-                              value={it.vezes}
-                              onChange={(e) =>
-                                setItem(i, {
-                                  vezes: Number(e.target.value) || 1,
-                                })
-                              }
-                              className="h-7 w-14"
-                            />
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-7"
-                              onClick={() => mover(i, -1)}
-                              disabled={i === 0}
-                              aria-label="Subir"
-                            >
-                              <ArrowUp className="size-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-7"
-                              onClick={() => mover(i, 1)}
-                              disabled={i === itens.length - 1}
-                              aria-label="Descer"
-                            >
-                              <ArrowDown className="size-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-7"
-                              onClick={() => remover(i)}
-                              aria-label="Remover"
-                            >
-                              <X className="size-3.5 text-destructive" />
-                            </Button>
-                          </div>
-                        ),
-                      )
-                    )}
-                  </div>
-                </div>
+            {tipo === "TRAMPOLIM" ? (
+              <div className="rounded-md border border-line p-2">
+                <ListaPassagens
+                  value={passVal}
+                  onChange={setPassVal}
+                  saltos={saltos}
+                  catalogo={passCat}
+                  catMap={catMap}
+                  medicoes={medicoes}
+                  criarPassagem={criarPassagem}
+                  pending={pending}
+                />
               </div>
             ) : (
-              <div className="rounded-md border">
-                <div className="flex items-center justify-between border-b p-2 text-sm font-medium">
-                  <span>Exercícios ({itens.length})</span>
-                  <Button variant="ghost" size="sm" onClick={addTexto}>
-                    <Plus className="size-4" />
-                    Adicionar
-                  </Button>
-                </div>
-                <div className="max-h-60 space-y-2 overflow-y-auto p-2">
-                  {itens.length === 0 ? (
-                    <p className="p-3 text-center text-sm text-muted-foreground">
-                      Sem exercícios. Usa &quot;Adicionar&quot;.
-                    </p>
-                  ) : (
-                    itens.map((it, i) =>
-                      it.kind !== "texto" ? null : (
-                        <div key={i} className="flex items-center gap-1">
-                          <span className="w-5 shrink-0 text-xs text-muted-foreground">
-                            {i + 1}.
-                          </span>
-                          <Input
-                            value={it.texto}
-                            onChange={(e) =>
-                              setItem(i, { texto: e.target.value })
-                            }
-                            placeholder="Exercício"
-                            className="flex-1"
-                          />
-                          <Input
-                            value={it.detalhe ?? ""}
-                            onChange={(e) =>
-                              setItem(i, { detalhe: e.target.value })
-                            }
-                            placeholder="detalhe (ex.: 3x10)"
-                            className="w-40"
-                          />
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8"
-                            onClick={() => mover(i, -1)}
-                            disabled={i === 0}
-                            aria-label="Subir"
-                          >
-                            <ArrowUp className="size-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8"
-                            onClick={() => mover(i, 1)}
-                            disabled={i === itens.length - 1}
-                            aria-label="Descer"
-                          >
-                            <ArrowDown className="size-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8"
-                            onClick={() => remover(i)}
-                            aria-label="Remover"
-                          >
-                            <X className="size-3.5 text-destructive" />
-                          </Button>
-                        </div>
-                      ),
-                    )
-                  )}
-                </div>
-              </div>
+              <BlocoExercicios
+                titulo={TIPO_LABEL[tipo] ?? tipo}
+                categoria={tipo}
+                value={exVal}
+                onChange={setExVal}
+                catalogo={exCat}
+                criarExercicio={criarExercicio}
+                blocos={[]}
+                onGuardarBloco={() => {}}
+                ocultarBlocos
+              />
             )}
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="grid gap-2">
-                <Label htmlFor="plano-dur">Duração (min)</Label>
-                <Input
-                  id="plano-dur"
-                  type="number"
-                  min="0"
-                  value={form.duracaoMin}
-                  onChange={(e) =>
-                    setForm({ ...form, duracaoMin: e.target.value })
-                  }
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="plano-tags">Tags (vírgulas)</Label>
-                <Input
-                  id="plano-tags"
-                  value={form.tags}
-                  onChange={(e) => setForm({ ...form, tags: e.target.value })}
-                  placeholder="ex.: base, trampolim"
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-2">
-              <Label htmlFor="plano-desc">Descrição (opcional)</Label>
-              <Textarea
-                id="plano-desc"
-                rows={2}
-                value={form.descricao}
-                onChange={(e) =>
-                  setForm({ ...form, descricao: e.target.value })
-                }
-              />
-            </div>
-
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.favorito}
-                onChange={(e) =>
-                  setForm({ ...form, favorito: e.target.checked })
-                }
-                className="size-4 accent-sporting-green"
-              />
-              Marcar como favorito
-            </label>
           </div>
-
           <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setDialog(false)}
-              disabled={pending}
-            >
+            <Button variant="outline" onClick={() => setDialog(false)}>
               Cancelar
             </Button>
             <Button onClick={guardar} disabled={pending}>
-              {pending ? "A guardar..." : "Guardar"}
+              {pending ? "A guardar..." : editId ? "Guardar" : "Criar bloco"}
             </Button>
           </DialogFooter>
         </DialogContent>

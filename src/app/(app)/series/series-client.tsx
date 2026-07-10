@@ -11,6 +11,8 @@ import {
   ArrowUp,
   ArrowDown,
   X,
+  Check,
+  Minus,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -45,17 +47,34 @@ import {
   TIPO_SERIE_LABEL,
   ESCALAO_LABEL,
   DIVISAO_LABEL,
+  ESCALAO_FIG_LABEL,
+  ESCALOES_FIG,
 } from "@/lib/labels";
+import { validarPrimeiroExercicioFig } from "@/lib/requisitos-fig";
+import { validarF1Fgp } from "@/lib/requisitos-fgp";
 import { criarSerie, atualizarSerie, eliminarSerie } from "./actions";
 
-type SaltoItem = { saltoId: string; codigoFIG: string; nome: string; dd: number };
+type FigCampos = {
+  quartosMortal: number;
+  meiasPiruetas: number;
+  posicaoSaida: string;
+  posicaoRececao: string;
+  posicaoCorpo: string;
+  direcao: string;
+};
+type SaltoItem = {
+  saltoId: string;
+  codigoFIG: string;
+  nome: string;
+  dd: number;
+} & FigCampos;
 type SaltoOpt = {
   id: string;
   codigoFIG: string;
   nome: string;
   dd: number;
   grupo: string;
-};
+} & FigCampos;
 type SerieDto = {
   id: string;
   nome: string;
@@ -79,9 +98,14 @@ const FORM_VAZIO = {
 export function SeriesClient({
   series,
   saltos,
+  requisitosFgp,
 }: {
   series: SerieDto[];
   saltos: SaltoOpt[];
+  requisitosFgp: {
+    base: Record<string, string[]>;
+    primeira: Record<string, string[]>;
+  };
 }) {
   const router = useRouter();
   const [dialogAberto, setDialogAberto] = useState(false);
@@ -91,6 +115,39 @@ export function SeriesClient({
   const [query, setQuery] = useState("");
   const [pending, startTransition] = useTransition();
   const [escalaoFiltro, setEscalaoFiltro] = useState("TODOS");
+  const [agFig, setAgFig] = useState<string>(NENHUM);
+  const [escalaoFgp, setEscalaoFgp] = useState<string>(NENHUM);
+  const [divisaoFgp, setDivisaoFgp] = useState<"BASE" | "PRIMEIRA_DIVISAO">(
+    "BASE",
+  );
+  const reqsFgp =
+    escalaoFgp === NENHUM
+      ? []
+      : (divisaoFgp === "BASE"
+          ? requisitosFgp.base
+          : requisitosFgp.primeira)[escalaoFgp] ?? [];
+
+  const figRes = useMemo(
+    () =>
+      validarPrimeiroExercicioFig(
+        selecionados,
+        agFig === NENHUM ? null : agFig,
+      ),
+    [selecionados, agFig],
+  );
+  const fgpRes = useMemo(
+    () =>
+      validarF1Fgp(
+        selecionados,
+        escalaoFgp === NENHUM ? null : escalaoFgp,
+        divisaoFgp,
+      ),
+    [selecionados, escalaoFgp, divisaoFgp],
+  );
+  const distintos = useMemo(
+    () => new Set(selecionados.map((s) => s.saltoId)).size,
+    [selecionados],
+  );
 
   const seriesFiltradas = useMemo(() => {
     if (escalaoFiltro === "TODOS") return series;
@@ -138,7 +195,18 @@ export function SeriesClient({
   function adicionar(s: SaltoOpt) {
     setSelecionados((prev) => [
       ...prev,
-      { saltoId: s.id, codigoFIG: s.codigoFIG, nome: s.nome, dd: s.dd },
+      {
+        saltoId: s.id,
+        codigoFIG: s.codigoFIG,
+        nome: s.nome,
+        dd: s.dd,
+        quartosMortal: s.quartosMortal,
+        meiasPiruetas: s.meiasPiruetas,
+        posicaoSaida: s.posicaoSaida,
+        posicaoRececao: s.posicaoRececao,
+        posicaoCorpo: s.posicaoCorpo,
+        direcao: s.direcao,
+      },
     ]);
   }
   function remover(i: number) {
@@ -168,6 +236,10 @@ export function SeriesClient({
         ? await atualizarSerie(aEditar.id, payload)
         : await criarSerie(payload);
       if (res.ok) {
+        if (selecionados.length !== 10)
+          toast.warning(
+            `Série guardada com ${selecionados.length} saltos (as de competição têm 10).`,
+          );
         toast.success(aEditar ? "Série atualizada." : "Série criada.");
         setDialogAberto(false);
         router.refresh();
@@ -237,6 +309,7 @@ export function SeriesClient({
               <TableHead>Tipo</TableHead>
               <TableHead className="text-right">Saltos</TableHead>
               <TableHead className="text-right">DD total</TableHead>
+              <TableHead>Sequência</TableHead>
               <TableHead>Escalão / Divisão</TableHead>
               <TableHead className="w-24 text-right">Ações</TableHead>
             </TableRow>
@@ -245,7 +318,7 @@ export function SeriesClient({
             {seriesFiltradas.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={7}
                   className="py-8 text-center text-sm text-muted-foreground"
                 >
                   {series.length === 0
@@ -267,6 +340,9 @@ export function SeriesClient({
                   </TableCell>
                   <TableCell className="text-right font-semibold tabular-nums">
                     {s.ddTotal.toFixed(1)}
+                  </TableCell>
+                  <TableCell className="max-w-xs font-mono text-xs text-muted-foreground">
+                    {s.saltos.map((x) => x.codigoFIG).join("; ") || "—"}
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {[
@@ -308,7 +384,7 @@ export function SeriesClient({
       </div>
 
       <Dialog open={dialogAberto} onOpenChange={setDialogAberto}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>
               {aEditar ? "Editar série" : "Nova série"}
@@ -437,7 +513,19 @@ export function SeriesClient({
 
               <div className="flex flex-col rounded-md border">
                 <div className="flex items-center justify-between border-b p-2 text-sm font-medium">
-                  <span>Série ({selecionados.length})</span>
+                  <span>
+                    Série{" "}
+                    <span
+                      className={
+                        selecionados.length === 10
+                          ? "text-neon-ink"
+                          : "text-gold"
+                      }
+                      title="As séries de competição têm 10 saltos"
+                    >
+                      ({selecionados.length}/10)
+                    </span>
+                  </span>
                   <span className="tabular-nums">
                     DD total:{" "}
                     <span className="font-semibold text-sporting-green">
@@ -445,6 +533,14 @@ export function SeriesClient({
                     </span>
                   </span>
                 </div>
+                {selecionados.length !== 10 && (
+                  <div className="border-b bg-gold/10 px-2 py-1 text-xs text-gold">
+                    {selecionados.length < 10
+                      ? `Faltam ${10 - selecionados.length} saltos`
+                      : `${selecionados.length - 10} saltos a mais`}{" "}
+                    — as séries de competição têm 10. Podes guardar na mesma.
+                  </div>
+                )}
                 <div className="max-h-64 overflow-y-auto p-1">
                   {selecionados.length === 0 ? (
                     <p className="p-3 text-center text-sm text-muted-foreground">
@@ -460,6 +556,9 @@ export function SeriesClient({
                           {i + 1}.
                         </span>
                         <span className="min-w-0 flex-1 truncate">
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {s.codigoFIG}
+                          </span>{" "}
                           {s.nome}
                         </span>
                         <span className="shrink-0 tabular-nums text-muted-foreground">
@@ -498,6 +597,204 @@ export function SeriesClient({
                     ))
                   )}
                 </div>
+                {selecionados.length > 0 && (
+                  <div className="border-t p-2 font-mono text-xs text-muted-foreground">
+                    {selecionados.map((s) => s.codigoFIG).join("; ")}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Validador FIG (1º exercício) */}
+            <div className="rounded-md border">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b p-2">
+                <span className="text-sm font-medium">
+                  Requisitos FIG (1º exercício)
+                </span>
+                <Select
+                  value={agFig}
+                  onValueChange={(v) => setAgFig(v ?? NENHUM)}
+                >
+                  <SelectTrigger className="h-8 w-44">
+                    <SelectValue placeholder="Escalão FIG..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NENHUM}>— escalão FIG</SelectItem>
+                    {ESCALOES_FIG.map((e) => (
+                      <SelectItem key={e} value={e}>
+                        {ESCALAO_FIG_LABEL[e]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="p-2.5">
+                {!figRes.aplicavel ? (
+                  <p className="text-xs text-muted-foreground">{figRes.aviso}</p>
+                ) : (
+                  <>
+                    <div
+                      className={
+                        "mb-2 inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-mono text-[10px] uppercase tracking-wide " +
+                        (figRes.cumpre && distintos === selecionados.length &&
+                        selecionados.length === 10
+                          ? "bg-neon/15 text-neon-ink"
+                          : "bg-gold/15 text-gold")
+                      }
+                    >
+                      {figRes.cumpre &&
+                      distintos === selecionados.length &&
+                      selecionados.length === 10
+                        ? "Cumpre os requisitos"
+                        : "Ainda não cumpre"}
+                    </div>
+                    <div className="space-y-1">
+                      <ReqLinha
+                        ok={selecionados.length === 10}
+                        label={`10 elementos (tens ${selecionados.length})`}
+                      />
+                      <ReqLinha
+                        ok={distintos === selecionados.length}
+                        label={
+                          distintos === selecionados.length
+                            ? "Elementos diferentes"
+                            : "Há elementos repetidos (penalização −2.0 cada)"
+                        }
+                      />
+                      {figRes.requisitos.map((r, i) => (
+                        <ReqLinha key={i} ok={r.ok} label={r.label} />
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Requisitos FGP (referência por escalão/divisão) */}
+            <div className="rounded-md border">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b p-2">
+                <span className="text-sm font-medium">Requisitos FGP</span>
+                <div className="flex items-center gap-2">
+                  <Select
+                    value={escalaoFgp}
+                    onValueChange={(v) => setEscalaoFgp(v ?? NENHUM)}
+                  >
+                    <SelectTrigger className="h-8 w-36">
+                      <SelectValue placeholder="Escalão..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NENHUM}>— escalão</SelectItem>
+                      {Object.entries(ESCALAO_LABEL).map(([v, l]) => (
+                        <SelectItem key={v} value={v}>
+                          {l}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={divisaoFgp}
+                    onValueChange={(v) =>
+                      setDivisaoFgp(
+                        (v as "BASE" | "PRIMEIRA_DIVISAO") ?? "BASE",
+                      )
+                    }
+                  >
+                    <SelectTrigger className="h-8 w-32">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="BASE">Divisão Base</SelectItem>
+                      <SelectItem value="PRIMEIRA_DIVISAO">
+                        1ª Divisão
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="p-2.5">
+                {escalaoFgp === NENHUM ? (
+                  <p className="text-xs text-muted-foreground">
+                    Escolhe o escalão para ver os requisitos F1 FGP.
+                  </p>
+                ) : (
+                  <>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        {fgpRes.estruturado
+                          ? fgpRes.cumpre && distintos === selecionados.length
+                            ? "Cumpre os requisitos F1"
+                            : "Ainda não cumpre"
+                          : "Verificação manual"}
+                      </span>
+                      {fgpRes.estruturado && (
+                        <Badge
+                          variant={
+                            fgpRes.cumpre && distintos === selecionados.length
+                              ? "default"
+                              : "outline"
+                          }
+                        >
+                          {fgpRes.cumpre && distintos === selecionados.length
+                            ? "OK"
+                            : "Incompleto"}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      <ReqLinha
+                        ok={selecionados.length === 10}
+                        label={`10 elementos (tens ${selecionados.length})`}
+                      />
+                      <ReqLinha
+                        ok={distintos === selecionados.length}
+                        label={
+                          distintos === selecionados.length
+                            ? "Elementos diferentes"
+                            : "Há elementos repetidos"
+                        }
+                      />
+                    </div>
+
+                    {fgpRes.estruturado ? (
+                      <div className="mt-2 space-y-1 border-t pt-2">
+                        {fgpRes.requisitos.map((r, i) => (
+                          <ReqLinha key={i} ok={r.ok} label={r.label} />
+                        ))}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="mt-2 border-t pt-2 font-mono text-[9px] uppercase tracking-wide text-muted-foreground">
+                          Requisitos F1 (
+                          {divisaoFgp === "BASE" ? "Base" : "1ª Div"}) —
+                          confirmar manualmente
+                        </div>
+                        {fgpRes.aviso && (
+                          <p className="mt-1 text-[11px] text-amber-600">
+                            {fgpRes.aviso}
+                          </p>
+                        )}
+                        {reqsFgp.length === 0 ? (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Sem requisitos definidos para este escalão/divisão
+                            (define em Referência).
+                          </p>
+                        ) : (
+                          <div className="mt-1 space-y-1">
+                            {reqsFgp.map((r, i) => (
+                              <div
+                                key={i}
+                                className="flex items-start gap-2 text-[12.5px]"
+                              >
+                                <span className="mt-0.5 text-neon-ink">•</span>
+                                <span>{r}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
               </div>
             </div>
 
@@ -526,6 +823,26 @@ export function SeriesClient({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function ReqLinha({ ok, label }: { ok: boolean; label: string }) {
+  return (
+    <div className="flex items-center gap-2 text-[12.5px]">
+      <span
+        className={
+          "flex size-4 shrink-0 items-center justify-center rounded-full " +
+          (ok ? "bg-neon text-[#06120c]" : "bg-muted text-muted-foreground")
+        }
+      >
+        {ok ? (
+          <Check className="size-3" strokeWidth={3} />
+        ) : (
+          <Minus className="size-3" />
+        )}
+      </span>
+      <span className={ok ? "" : "text-muted-foreground"}>{label}</span>
     </div>
   );
 }

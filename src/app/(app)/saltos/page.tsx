@@ -10,7 +10,12 @@ export default async function SaltosPage() {
       nome: true,
       grupo: true,
       dd: true,
-      categoria: true,
+      quartosMortal: true,
+      meiasPiruetas: true,
+      posicaoSaida: true,
+      posicaoRececao: true,
+      posicaoCorpo: true,
+      direcao: true,
     },
   });
 

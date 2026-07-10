@@ -32,7 +32,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CATEGORIAS_SALTO } from "@/lib/labels";
+import {
+  CATEGORIAS_SALTO,
+  POSICOES_SAIDA_RECECAO,
+  POSICAO_SALTO_LABEL,
+  POSICOES_CORPO,
+  POSICAO_CORPO_LABEL,
+  DIRECOES_SALTO,
+  DIRECAO_LABEL,
+} from "@/lib/labels";
 import {
   criarSalto,
   atualizarSalto,
@@ -45,10 +53,26 @@ type Salto = {
   nome: string;
   grupo: string;
   dd: number;
-  categoria: string;
+  quartosMortal: number;
+  meiasPiruetas: number;
+  posicaoSaida: string;
+  posicaoRececao: string;
+  posicaoCorpo: string;
+  direcao: string;
 };
 
-const VAZIO = { codigoFIG: "", nome: "", grupo: "", dd: "", categoria: "" };
+const VAZIO = {
+  codigoFIG: "",
+  nome: "",
+  grupo: "",
+  dd: "",
+  quartosMortal: "0",
+  meiasPiruetas: "0",
+  posicaoSaida: "Pes",
+  posicaoRececao: "Pes",
+  posicaoCorpo: "Livre",
+  direcao: "Nenhuma",
+};
 
 export function SaltosClient({ saltos }: { saltos: Salto[] }) {
   const router = useRouter();
@@ -64,7 +88,7 @@ export function SaltosClient({ saltos }: { saltos: Salto[] }) {
     return saltos.filter((s) => {
       if (catFiltro !== "TODOS" && s.grupo !== catFiltro) return false;
       if (!q) return true;
-      return [s.codigoFIG, s.nome, s.grupo, s.categoria]
+      return [s.codigoFIG, s.nome, s.grupo]
         .join(" ")
         .toLowerCase()
         .includes(q);
@@ -84,7 +108,12 @@ export function SaltosClient({ saltos }: { saltos: Salto[] }) {
       nome: s.nome,
       grupo: s.grupo,
       dd: String(s.dd),
-      categoria: s.categoria,
+      quartosMortal: String(s.quartosMortal),
+      meiasPiruetas: String(s.meiasPiruetas),
+      posicaoSaida: s.posicaoSaida,
+      posicaoRececao: s.posicaoRececao,
+      posicaoCorpo: s.posicaoCorpo,
+      direcao: s.direcao,
     });
     setDialogAberto(true);
   }
@@ -197,7 +226,7 @@ export function SaltosClient({ saltos }: { saltos: Salto[] }) {
                     {s.dd.toFixed(1)}
                   </TableCell>
                   <TableCell className="text-muted-foreground">
-                    {s.categoria}
+                    {POSICAO_CORPO_LABEL[s.posicaoCorpo] ?? s.posicaoCorpo}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
@@ -294,16 +323,119 @@ export function SaltosClient({ saltos }: { saltos: Salto[] }) {
                 />
               </div>
             </div>
-            <div className="grid gap-2">
-              <Label htmlFor="categoria">Posição / entrada</Label>
-              <Input
-                id="categoria"
-                value={form.categoria}
-                onChange={(e) =>
-                  setForm({ ...form, categoria: e.target.value })
-                }
-                placeholder="ex.: Pés / Costas / Ventre"
-              />
+            <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-2">
+                <Label htmlFor="quartos">Quartos de mortal</Label>
+                <Input
+                  id="quartos"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.quartosMortal}
+                  onChange={(e) =>
+                    setForm({ ...form, quartosMortal: e.target.value })
+                  }
+                  placeholder="ex.: 4"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="meias">Meias piruetas</Label>
+                <Input
+                  id="meias"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.meiasPiruetas}
+                  onChange={(e) =>
+                    setForm({ ...form, meiasPiruetas: e.target.value })
+                  }
+                  placeholder="ex.: 2"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-2">
+                <Label>Take off (saída)</Label>
+                <Select
+                  value={form.posicaoSaida || undefined}
+                  onValueChange={(v) =>
+                    setForm({ ...form, posicaoSaida: v ?? "Pes" })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Escolher..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {POSICOES_SAIDA_RECECAO.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {POSICAO_SALTO_LABEL[p]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <Label>Landing (receção)</Label>
+                <Select
+                  value={form.posicaoRececao || undefined}
+                  onValueChange={(v) =>
+                    setForm({ ...form, posicaoRececao: v ?? "Pes" })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Escolher..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {POSICOES_SAIDA_RECECAO.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {POSICAO_SALTO_LABEL[p]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-2">
+                <Label>Posição</Label>
+                <Select
+                  value={form.posicaoCorpo || undefined}
+                  onValueChange={(v) =>
+                    setForm({ ...form, posicaoCorpo: v ?? "Livre" })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Escolher..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {POSICOES_CORPO.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {POSICAO_CORPO_LABEL[p]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <Label>Direção (mortal)</Label>
+                <Select
+                  value={form.direcao || undefined}
+                  onValueChange={(v) =>
+                    setForm({ ...form, direcao: v ?? "Nenhuma" })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Escolher..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DIRECOES_SALTO.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {DIRECAO_LABEL[p]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
           </div>
 

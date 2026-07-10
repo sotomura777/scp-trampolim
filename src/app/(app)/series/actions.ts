@@ -61,6 +61,7 @@ export async function criarSerie(data: unknown): Promise<ActionResult> {
       },
     });
   } catch (e) {
+    console.error(e);
     return { ok: false, error: mensagemErro(e) };
   }
   revalidatePath("/series");
@@ -94,6 +95,7 @@ export async function atualizarSerie(
       }),
     ]);
   } catch (e) {
+    console.error(e);
     return { ok: false, error: mensagemErro(e) };
   }
   revalidatePath("/series");
@@ -104,6 +106,7 @@ export async function eliminarSerie(id: string): Promise<ActionResult> {
   try {
     await prisma.serie.delete({ where: { id } });
   } catch (e) {
+    console.error(e);
     return { ok: false, error: mensagemErro(e) };
   }
   revalidatePath("/series");

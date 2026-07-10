@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, Star, Rows3, ListOrdered } from "lucide-react";
+import { Plus, Pencil, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,9 +42,13 @@ type ReqDto = {
   descricao: string;
   xp: number;
   saltoId: string | null;
+  serieId: string | null;
   ddMinima: number | null;
   numSaltosSerie: number | null;
+  saltoCodigoFIG: string | null;
   saltoNome: string | null;
+  serieNome: string | null;
+  serieDd: number | null;
 };
 type NivelDto = {
   id: string;
@@ -55,6 +59,7 @@ type NivelDto = {
   requisitos: ReqDto[];
 };
 type SaltoOpt = { id: string; codigoFIG: string; nome: string; dd: number };
+type SerieOpt = { id: string; nome: string; ddTotal: number };
 
 const REQ_VAZIO = {
   tipo: "SALTO",
@@ -62,25 +67,54 @@ const REQ_VAZIO = {
   descricao: "",
   xp: "10",
   saltoId: "",
+  serieId: "",
   ddMinima: "",
   numSaltosSerie: "10",
 };
 
+function tipoLabel(tipo: string) {
+  if (tipo === "SALTO") return "SALTO";
+  if (tipo === "SERIE_DD") return "DD EM PROVA";
+  if (tipo === "SERIE_DEFINIDA") return "SÉRIE DE TREINO";
+  return tipo.toUpperCase();
+}
+
+function reqDescricao(r: ReqDto) {
+  if (r.tipo === "SALTO") return r.saltoNome ?? r.descricao ?? "Salto";
+  if (r.tipo === "SERIE_DEFINIDA")
+    return r.serieNome ?? r.descricao ?? "Série de treino";
+  if (r.tipo === "SERIE_DD") {
+    const partes: string[] = [];
+    if (r.ddMinima != null) partes.push(`DD ≥ ${r.ddMinima.toFixed(1)}`);
+    if (r.numSaltosSerie != null) partes.push(`${r.numSaltosSerie} saltos`);
+    const base = partes.length ? partes.join(" · ") : "Dificuldade em prova";
+    return r.descricao && r.descricao.trim() ? `${base} · ${r.descricao}` : base;
+  }
+  return r.descricao || "—";
+}
+
 export function NiveisClient({
   niveis,
   saltos,
+  series,
 }: {
   niveis: NivelDto[];
   saltos: SaltoOpt[];
+  series: SerieOpt[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [selId, setSelId] = useState<string | null>(null);
 
-  const sel = niveis.find((n) => n.id === selId) ?? null;
+  // Nível selecionado na faixa do topo
+  const [selecionadoId, setSelecionadoId] = useState<string | null>(
+    niveis[0]?.id ?? null,
+  );
+  const selecionado =
+    niveis.find((n) => n.id === selecionadoId) ?? niveis[0] ?? null;
 
   // Dialog: editar nível
   const [nivelDialog, setNivelDialog] = useState(false);
+  const [nivelAEditar, setNivelAEditar] = useState<NivelDto | null>(null);
   const [formNivel, setFormNivel] = useState({
     nome: "",
     descricao: "",
@@ -99,6 +133,7 @@ export function NiveisClient({
 
   // Dialog: requisito
   const [reqDialog, setReqDialog] = useState(false);
+  const [reqNivelId, setReqNivelId] = useState<string | null>(null);
   const [reqAEditar, setReqAEditar] = useState<ReqDto | null>(null);
   const [formReq, setFormReq] = useState<typeof REQ_VAZIO>(REQ_VAZIO);
 
@@ -120,38 +155,36 @@ export function NiveisClient({
       } else toast.error(res.error ?? "Erro ao criar.");
     });
   }
-  function eliminarNivelHandler() {
-    if (!sel) return;
+  function eliminarNivelHandler(n: NivelDto) {
     if (
       !confirm(
-        `Eliminar o ${sel.nome}? Os requisitos deste nível também são removidos.`,
+        `Eliminar o ${n.nome}? Os requisitos deste nível também são removidos.`,
       )
     )
       return;
     startTransition(async () => {
-      const res = await eliminarNivel(sel.id);
+      const res = await eliminarNivel(n.id);
       if (res.ok) {
         toast.success("Nível eliminado.");
-        setSelId(null);
         router.refresh();
       } else toast.error(res.error ?? "Erro ao eliminar.");
     });
   }
 
-  function abrirEditarNivel() {
-    if (!sel) return;
+  function abrirEditarNivel(n: NivelDto) {
+    setNivelAEditar(n);
     setFormNivel({
-      nome: sel.nome,
-      descricao: sel.descricao ?? "",
-      cor: sel.cor ?? "#006633",
+      nome: n.nome,
+      descricao: n.descricao ?? "",
+      cor: n.cor ?? "#006633",
     });
     setNivelDialog(true);
   }
 
   function guardarNivel() {
-    if (!sel) return;
+    if (!nivelAEditar) return;
     startTransition(async () => {
-      const res = await atualizarNivel(sel.id, {
+      const res = await atualizarNivel(nivelAEditar.id, {
         nome: formNivel.nome,
         descricao: formNivel.descricao.trim() || null,
         cor: formNivel.cor,
@@ -166,20 +199,28 @@ export function NiveisClient({
     });
   }
 
-  function abrirNovoReq(tipo: "SALTO" | "SERIE_DD") {
+  // tipo: "SALTO" abre o requisito de salto; "SERIE" abre o de série
+  // (com escolha DD em prova / série de treino dentro do diálogo).
+  function abrirNovoReq(nivelId: string, grupo: "SALTO" | "SERIE") {
+    setReqNivelId(nivelId);
     setReqAEditar(null);
-    setFormReq({ ...REQ_VAZIO, tipo });
+    setFormReq({
+      ...REQ_VAZIO,
+      tipo: grupo === "SALTO" ? "SALTO" : "SERIE_DD",
+    });
     setReqDialog(true);
   }
 
   function abrirEditarReq(r: ReqDto) {
     setReqAEditar(r);
+    setReqNivelId(null);
     setFormReq({
-      tipo: r.tipo === "SERIE_DD" ? "SERIE_DD" : "SALTO",
+      tipo: r.tipo,
       obrigatorio: r.obrigatorio,
       descricao: r.descricao,
       xp: String(r.xp),
       saltoId: r.saltoId ?? "",
+      serieId: r.serieId ?? "",
       ddMinima: r.ddMinima != null ? String(r.ddMinima) : "",
       numSaltosSerie: r.numSaltosSerie != null ? String(r.numSaltosSerie) : "",
     });
@@ -187,21 +228,27 @@ export function NiveisClient({
   }
 
   function guardarReq() {
-    if (!sel) return;
     const payload = {
       tipo: formReq.tipo,
       obrigatorio: formReq.obrigatorio,
       descricao: formReq.descricao,
       xp: formReq.xp,
       saltoId: formReq.tipo === "SALTO" ? formReq.saltoId || null : null,
+      serieId:
+        formReq.tipo === "SERIE_DEFINIDA" ? formReq.serieId || null : null,
       ddMinima: formReq.tipo === "SERIE_DD" ? formReq.ddMinima || null : null,
       numSaltosSerie:
         formReq.tipo === "SERIE_DD" ? formReq.numSaltosSerie || null : null,
     };
     startTransition(async () => {
-      const res = reqAEditar
-        ? await atualizarRequisito(reqAEditar.id, payload)
-        : await criarRequisito(sel.id, payload);
+      let res;
+      if (reqAEditar) {
+        res = await atualizarRequisito(reqAEditar.id, payload);
+      } else if (reqNivelId) {
+        res = await criarRequisito(reqNivelId, payload);
+      } else {
+        return;
+      }
       if (res.ok) {
         toast.success(reqAEditar ? "Requisito atualizado." : "Requisito criado.");
         setReqDialog(false);
@@ -225,49 +272,11 @@ export function NiveisClient({
     });
   }
 
-  const saltosReq = sel?.requisitos.filter((r) => r.tipo === "SALTO") ?? [];
-  const seriesReq = sel?.requisitos.filter((r) => r.tipo === "SERIE_DD") ?? [];
-
-  function RequisitoRow({ r }: { r: ReqDto }) {
-    return (
-      <div className="flex items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm">
-        {r.obrigatorio && (
-          <Star
-            className="size-4 shrink-0 fill-sporting-gold text-sporting-gold"
-            aria-label="Obrigatório"
-          />
-        )}
-        <span className="min-w-0 flex-1 truncate">{r.descricao}</span>
-        <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
-          {r.xp} XP
-        </span>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          onClick={() => abrirEditarReq(r)}
-          aria-label="Editar requisito"
-        >
-          <Pencil className="size-3.5" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          onClick={() => eliminarReq(r)}
-          aria-label="Eliminar requisito"
-        >
-          <Trash2 className="size-3.5 text-destructive" />
-        </Button>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex min-h-[calc(100svh-3rem)] flex-col">
+    <div className="flex min-h-[calc(100svh-3rem)] flex-col gap-6">
       <PageHeader
         title="Níveis"
-        description="Seleciona um nível para ver e editar os requisitos"
+        description="Catálogo de todos os níveis e respetivos requisitos"
       >
         <Button onClick={abrirNovoNivel}>
           <Plus className="size-4" />
@@ -275,140 +284,230 @@ export function NiveisClient({
         </Button>
       </PageHeader>
 
-      {/* Faixa com todos os números dos níveis */}
-      <div className="flex flex-wrap gap-2">
-        {niveis.map((n) => {
-          const ativo = n.id === selId;
-          return (
-            <button
-              key={n.id}
-              type="button"
-              onClick={() => setSelId(ativo ? null : n.id)}
-              aria-pressed={ativo}
-              className={cn(
-                "flex size-14 flex-col items-center justify-center rounded-lg border-2 font-bold text-white transition-all",
-                ativo
-                  ? "scale-105 border-sporting-gold ring-2 ring-sporting-gold/40"
-                  : "border-transparent opacity-90 hover:opacity-100",
-              )}
-              style={{ backgroundColor: n.cor ?? "#006633" }}
-            >
-              <span className="text-xl leading-none">{n.numero}</span>
-              <span className="mt-0.5 text-[10px] font-normal opacity-90">
-                {n.requisitos.length} req.
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Detalhe do nível selecionado (ocupa o ecrã) */}
-      {!sel ? (
-        <div className="mt-6 flex flex-1 items-center justify-center rounded-lg border border-dashed">
+      {niveis.length === 0 || !selecionado ? (
+        <div className="flex flex-1 items-center justify-center rounded-[14px] border border-dashed border-line">
           <p className="text-sm text-muted-foreground">
-            Carrega num nível acima para abrir os requisitos.
+            Ainda não existem níveis. Cria o primeiro com “Novo nível”.
           </p>
         </div>
       ) : (
-        <div className="mt-6 flex flex-1 flex-col rounded-lg border bg-muted/30">
-          {/* Cabeçalho do nível */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
-            <div className="flex items-center gap-3">
-              <span
-                className="flex size-12 items-center justify-center rounded-md text-lg font-bold text-white"
-                style={{ backgroundColor: sel.cor ?? "#006633" }}
-              >
-                {sel.numero}
-              </span>
-              <div>
-                <div className="text-lg font-semibold">{sel.nome}</div>
-                <div className="text-xs text-muted-foreground">
-                  {sel.requisitos.length} requisitos ·{" "}
-                  {sel.requisitos.filter((r) => r.obrigatorio).length}{" "}
-                  obrigatórios ·{" "}
-                  {sel.requisitos.reduce((s, r) => s + r.xp, 0)} XP
-                  {sel.descricao ? ` · ${sel.descricao}` : ""}
-                </div>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={abrirEditarNivel}>
-                <Pencil className="size-4" />
-                Editar nível
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={eliminarNivelHandler}
-              >
-                <Trash2 className="size-4 text-destructive" />
-                Eliminar
-              </Button>
-            </div>
+        <div className="flex flex-col gap-6">
+          {/* Faixa de níveis (topo) — badges coloridos pela cor do nível */}
+          <div className="flex flex-wrap items-start gap-3">
+            {niveis.map((n) => {
+              const ativo = n.id === selecionado.id;
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => setSelecionadoId(n.id)}
+                  title={`Nível ${n.numero} · ${n.nome}`}
+                  className="flex w-16 flex-col items-center gap-1"
+                >
+                  <span
+                    className={cn(
+                      "font-display flex size-14 items-center justify-center rounded-[14px] bg-gradient-to-br from-neon to-[var(--eq-green)] text-[26px] text-[#06120c] transition-transform",
+                      ativo
+                        ? "scale-110 ring-2 ring-gold ring-offset-2 ring-offset-background shadow-[0_0_16px_var(--eq-glow)]"
+                        : "opacity-80 hover:opacity-100",
+                    )}
+                  >
+                    {n.numero}
+                  </span>
+                  <span
+                    className={cn(
+                      "w-full truncate text-center text-[10px] leading-tight",
+                      ativo ? "font-semibold text-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    {n.nome}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          {/* Duas secções: Saltos | Séries */}
-          <div className="grid flex-1 gap-4 p-4 lg:grid-cols-2">
-            {/* Saltos */}
-            <section className="flex flex-col rounded-lg border bg-background">
-              <div className="flex items-center justify-between border-b px-4 py-2.5">
-                <div className="flex items-center gap-2 font-medium">
-                  <Rows3 className="size-4 text-sporting-green" />
-                  Saltos
-                  <span className="text-xs text-muted-foreground">
-                    ({saltosReq.length})
-                  </span>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => abrirNovoReq("SALTO")}
-                >
-                  <Plus className="size-4" />
-                  Adicionar
-                </Button>
-              </div>
-              <div className="space-y-1.5 p-3">
-                {saltosReq.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted-foreground">
-                    Sem saltos requisito.
-                  </p>
-                ) : (
-                  saltosReq.map((r) => <RequisitoRow key={r.id} r={r} />)
-                )}
-              </div>
-            </section>
+          {/* Detalhe do nível selecionado */}
+          {(() => {
+            const n = selecionado;
+            const saltosReq = n.requisitos.filter((r) => r.tipo === "SALTO");
+            const seriesReq = n.requisitos.filter((r) => r.tipo !== "SALTO");
+            const total = n.requisitos.length;
+            const obrig = n.requisitos.filter((r) => r.obrigatorio).length;
+            const xpTotal = n.requisitos.reduce((s, r) => s + r.xp, 0);
 
-            {/* Séries */}
-            <section className="flex flex-col rounded-lg border bg-background">
-              <div className="flex items-center justify-between border-b px-4 py-2.5">
-                <div className="flex items-center gap-2 font-medium">
-                  <ListOrdered className="size-4 text-sporting-green" />
-                  Séries (DD)
-                  <span className="text-xs text-muted-foreground">
-                    ({seriesReq.length})
-                  </span>
+            const renderReq = (r: ReqDto) => (
+              <div
+                key={r.id}
+                className="flex items-start justify-between gap-3 rounded-md border border-line bg-background/40 px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{reqDescricao(r)}</span>
+                    <span
+                      className={cn(
+                        "rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide",
+                        r.obrigatorio
+                          ? "border border-gold/40 text-gold"
+                          : "border border-line text-muted-foreground",
+                      )}
+                    >
+                      {r.obrigatorio ? "OBRIG" : "OPC"}
+                    </span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {r.xp} XP
+                    </span>
+                  </div>
+                  {r.tipo === "SALTO" ? (
+                    (r.saltoCodigoFIG || r.saltoNome) && (
+                      <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                        {[r.saltoCodigoFIG, r.saltoNome]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    )
+                  ) : r.tipo === "SERIE_DD" ? (
+                    <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                      {[
+                        r.ddMinima != null
+                          ? `DD ≥ ${r.ddMinima.toFixed(1)}`
+                          : null,
+                        r.numSaltosSerie != null
+                          ? `${r.numSaltosSerie} saltos`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  ) : (
+                    <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                      {tipoLabel(r.tipo)}
+                    </div>
+                  )}
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => abrirNovoReq("SERIE_DD")}
-                >
-                  <Plus className="size-4" />
-                  Adicionar
-                </Button>
+                <div className="flex shrink-0 gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    onClick={() => abrirEditarReq(r)}
+                    aria-label="Editar requisito"
+                  >
+                    <Pencil className="size-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    onClick={() => eliminarReq(r)}
+                    aria-label="Eliminar requisito"
+                  >
+                    <Trash2 className="size-3.5 text-destructive" />
+                  </Button>
+                </div>
               </div>
-              <div className="space-y-1.5 p-3">
-                {seriesReq.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted-foreground">
-                    Sem séries requisito.
-                  </p>
-                ) : (
-                  seriesReq.map((r) => <RequisitoRow key={r.id} r={r} />)
-                )}
-              </div>
-            </section>
-          </div>
+            );
+
+            return (
+              <section className="overflow-hidden rounded-[14px] border border-line bg-card">
+                {/* Cabeçalho do nível selecionado */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="flex size-11 items-center justify-center rounded-md font-display text-lg font-bold text-white"
+                      style={{ backgroundColor: n.cor ?? "#006633" }}
+                    >
+                      {n.numero}
+                    </span>
+                    <div>
+                      <div className="font-display text-base font-semibold">
+                        Nível {n.numero} · {n.nome}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        <span className="font-mono">{total}</span> requisitos ·{" "}
+                        <span className="font-mono">{obrig}</span> obrigatórios ·{" "}
+                        <span className="font-mono">{xpTotal}</span> XP
+                        {n.descricao ? ` · ${n.descricao}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => abrirEditarNivel(n)}
+                    >
+                      <Pencil className="size-4" />
+                      Editar nível
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => eliminarNivelHandler(n)}
+                    >
+                      <Trash2 className="size-4 text-destructive" />
+                      Eliminar
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Duas colunas: saltos | séries */}
+                <div className="grid gap-4 p-4 lg:grid-cols-2">
+                  {/* Coluna esquerda: saltos */}
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-display text-sm font-semibold">
+                        Requisitos de saltos
+                      </h3>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => abrirNovoReq(n.id, "SALTO")}
+                      >
+                        <Plus className="size-4" />
+                        Adicionar salto
+                      </Button>
+                    </div>
+                    {saltosReq.length === 0 ? (
+                      <p className="rounded-md border border-dashed border-line px-3 py-6 text-center text-sm text-muted-foreground">
+                        Sem requisitos de saltos.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {saltosReq.map(renderReq)}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Coluna direita: séries */}
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-display text-sm font-semibold">
+                        Requisitos de séries
+                      </h3>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => abrirNovoReq(n.id, "SERIE")}
+                      >
+                        <Plus className="size-4" />
+                        Adicionar série
+                      </Button>
+                    </div>
+                    {seriesReq.length === 0 ? (
+                      <p className="rounded-md border border-dashed border-line px-3 py-6 text-center text-sm text-muted-foreground">
+                        Sem requisitos de séries.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {seriesReq.map(renderReq)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
         </div>
       )}
 
@@ -487,7 +586,7 @@ export function NiveisClient({
       <Dialog open={nivelDialog} onOpenChange={setNivelDialog}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Editar {sel?.nome ?? "nível"}</DialogTitle>
+            <DialogTitle>Editar {nivelAEditar?.nome ?? "nível"}</DialogTitle>
             <DialogDescription>
               O número do nível é fixo (0–10).
             </DialogDescription>
@@ -560,28 +659,38 @@ export function NiveisClient({
             </DialogTitle>
             <DialogDescription>
               {formReq.tipo === "SALTO"
-                ? "Requisito de salto."
-                : "Requisito de série com DD mínima."}
+                ? "Escolhe o salto do catálogo."
+                : "Série: dificuldade em prova OU uma série definida em treino."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
                 <Label>Tipo</Label>
-                <Select
-                  value={formReq.tipo}
-                  onValueChange={(v) =>
-                    setFormReq({ ...formReq, tipo: v ?? "SALTO" })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="SALTO">Salto</SelectItem>
-                    <SelectItem value="SERIE_DD">Série (DD)</SelectItem>
-                  </SelectContent>
-                </Select>
+                {formReq.tipo === "SALTO" ? (
+                  <div className="flex h-9 items-center rounded-md border border-line bg-secondary px-3 text-sm">
+                    Salto
+                  </div>
+                ) : (
+                  <Select
+                    value={formReq.tipo}
+                    onValueChange={(v) =>
+                      setFormReq({ ...formReq, tipo: v ?? "SERIE_DD" })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="SERIE_DD">
+                        Dificuldade em prova
+                      </SelectItem>
+                      <SelectItem value="SERIE_DEFINIDA">
+                        Série de treino
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="req-xp">XP</Label>
@@ -597,10 +706,14 @@ export function NiveisClient({
               </div>
             </div>
 
-            {formReq.tipo === "SALTO" ? (
+            {formReq.tipo === "SALTO" && (
               <div className="grid gap-2">
                 <Label>Salto</Label>
                 <Select
+                  items={saltos.map((s) => ({
+                    value: s.id,
+                    label: `${s.codigoFIG} · ${s.nome}`,
+                  }))}
                   value={formReq.saltoId}
                   onValueChange={(v) =>
                     setFormReq({ ...formReq, saltoId: v ?? "" })
@@ -618,10 +731,41 @@ export function NiveisClient({
                   </SelectContent>
                 </Select>
               </div>
-            ) : (
+            )}
+
+            {formReq.tipo === "SERIE_DEFINIDA" && (
+              <div className="grid gap-2">
+                <Label>Série (definida em treino)</Label>
+                <Select
+                  items={series.map((s) => ({ value: s.id, label: s.nome }))}
+                  value={formReq.serieId}
+                  onValueChange={(v) =>
+                    setFormReq({ ...formReq, serieId: v ?? "" })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Escolher série..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {series.length === 0 && (
+                      <div className="px-2 py-1.5 text-sm text-muted-foreground">
+                        Sem séries gerais. Cria em /Séries.
+                      </div>
+                    )}
+                    {series.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.nome} ({s.ddTotal.toFixed(1)})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {formReq.tipo === "SERIE_DD" && (
               <div className="grid grid-cols-2 gap-4">
                 <div className="grid gap-2">
-                  <Label htmlFor="req-dd">DD mínima</Label>
+                  <Label htmlFor="req-dd">DD mínima (em prova)</Label>
                   <Input
                     id="req-dd"
                     type="number"
@@ -652,7 +796,7 @@ export function NiveisClient({
             )}
 
             <div className="grid gap-2">
-              <Label htmlFor="req-desc">Descrição</Label>
+              <Label htmlFor="req-desc">Descrição (opcional)</Label>
               <Textarea
                 id="req-desc"
                 rows={2}
@@ -660,7 +804,7 @@ export function NiveisClient({
                 onChange={(e) =>
                   setFormReq({ ...formReq, descricao: e.target.value })
                 }
-                placeholder="ex.: Executar mortal atrás esticado (40/)"
+                placeholder="Opcional — por defeito usa o nome do salto/série"
               />
             </div>
 

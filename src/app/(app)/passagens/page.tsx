@@ -25,7 +25,12 @@ export default async function PassagensPage() {
     id: p.id,
     nome: p.nome,
     tipo: p.tipo,
+    multiplicador: p.multiplicador,
     notas: p.notas,
+    metricaMedicao: p.metricaMedicao,
+    parteSerieSlot: p.parteSerieSlot,
+    parteSerieInicio: p.parteSerieInicio,
+    parteSerieFim: p.parteSerieFim,
     ddTotal: p.ddTotal,
     saltos: p.saltos.map((ss) => ({
       saltoId: ss.saltoId,

@@ -52,7 +52,12 @@ type PassagemDto = {
   id: string;
   nome: string;
   tipo: string;
+  multiplicador: number;
   notas: string | null;
+  metricaMedicao: "TOF" | "CRONOMETRO" | null;
+  parteSerieSlot: number | null;
+  parteSerieInicio: number | null;
+  parteSerieFim: number | null;
   ddTotal: number;
   saltos: SaltoItem[];
 };
@@ -72,9 +77,18 @@ export function PassagensClient({
   const [nome, setNome] = useState("");
   const [tipo, setTipo] = useState("PARTE_SERIE");
   const [notas, setNotas] = useState("");
+  const [metricaMedicao, setMetricaMedicao] = useState<"TOF" | "CRONOMETRO">(
+    "TOF",
+  );
+  // Parte de série: modo "intervalo" (slot + 1.º/último salto) vs "saltos concretos"
+  const [parteModo, setParteModo] = useState<"INTERVALO" | "SALTOS">("SALTOS");
+  const [parteSlot, setParteSlot] = useState(1);
+  const [parteInicio, setParteInicio] = useState("");
+  const [parteFim, setParteFim] = useState("");
   const [selecionados, setSelecionados] = useState<SaltoItem[]>([]);
   const [query, setQuery] = useState("");
   const [tipoFiltro, setTipoFiltro] = useState("TODOS");
+  const [multiplicador, setMultiplicador] = useState(1);
   const [pending, startTransition] = useTransition();
 
   const passagensFiltradas =
@@ -83,8 +97,13 @@ export function PassagensClient({
       : passagens.filter((p) => p.tipo === tipoFiltro);
 
   const ddTotal = useMemo(
-    () => Math.round(selecionados.reduce((s, x) => s + x.dd, 0) * 10) / 10,
-    [selecionados],
+    () =>
+      Math.round(
+        selecionados.reduce((s, x) => s + x.dd, 0) *
+          Math.max(1, multiplicador) *
+          10,
+      ) / 10,
+    [selecionados, multiplicador],
   );
 
   const disponiveis = useMemo(() => {
@@ -100,7 +119,13 @@ export function PassagensClient({
     setNome("");
     setTipo("PARTE_SERIE");
     setNotas("");
+    setMetricaMedicao("TOF");
+    setParteModo("SALTOS");
+    setParteSlot(1);
+    setParteInicio("");
+    setParteFim("");
     setSelecionados([]);
+    setMultiplicador(1);
     setQuery("");
     setDialogAberto(true);
   }
@@ -109,7 +134,14 @@ export function PassagensClient({
     setNome(p.nome);
     setTipo(p.tipo);
     setNotas(p.notas ?? "");
+    setMetricaMedicao(p.metricaMedicao ?? "TOF");
+    const intervalo = p.parteSerieSlot != null;
+    setParteModo(intervalo ? "INTERVALO" : "SALTOS");
+    setParteSlot(p.parteSerieSlot ?? 1);
+    setParteInicio(p.parteSerieInicio != null ? String(p.parteSerieInicio) : "");
+    setParteFim(p.parteSerieFim != null ? String(p.parteSerieFim) : "");
     setSelecionados(p.saltos.map((x) => ({ ...x })));
+    setMultiplicador(p.multiplicador ?? 1);
     setQuery("");
     setDialogAberto(true);
   }
@@ -132,12 +164,21 @@ export function PassagensClient({
     });
   }
 
+  const porIntervalo = tipo === "PARTE_SERIE" && parteModo === "INTERVALO";
+
   function guardar() {
     const payload = {
       nome,
       tipo,
       notas: notas.trim() === "" ? null : notas,
-      saltoIds: selecionados.map((s) => s.saltoId),
+      multiplicador: porIntervalo ? 1 : Math.max(1, multiplicador),
+      metricaMedicao: tipo === "MEDICAO" ? metricaMedicao : null,
+      parteSerieSlot: porIntervalo ? parteSlot : null,
+      parteSerieInicio:
+        porIntervalo && parteInicio.trim() !== "" ? Number(parteInicio) : null,
+      parteSerieFim:
+        porIntervalo && parteFim.trim() !== "" ? Number(parteFim) : null,
+      saltoIds: porIntervalo ? [] : selecionados.map((s) => s.saltoId),
     };
     startTransition(async () => {
       const res = aEditar
@@ -224,20 +265,32 @@ export function PassagensClient({
             ) : (
               passagensFiltradas.map((p) => (
                 <TableRow key={p.id}>
-                  <TableCell className="font-medium">{p.nome}</TableCell>
+                  <TableCell className="font-medium">
+                    <span className="flex items-center gap-2">
+                      {p.nome}
+                      {p.tipo === "MEDICAO" && (
+                        <Badge className="bg-sporting-green text-white">
+                          {p.metricaMedicao === "CRONOMETRO" ? "Cronó." : "ToF"}
+                        </Badge>
+                      )}
+                    </span>
+                  </TableCell>
                   <TableCell>
                     <Badge variant="secondary">
                       {TIPO_PASSAGEM_LABEL[p.tipo] ?? p.tipo}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {p.saltos.length}
+                    {p.parteSerieSlot != null ? "—" : p.saltos.length}
                   </TableCell>
                   <TableCell className="text-right font-semibold tabular-nums">
-                    {p.ddTotal.toFixed(1)}
+                    {p.parteSerieSlot != null ? "—" : p.ddTotal.toFixed(1)}
                   </TableCell>
                   <TableCell className="max-w-xs truncate text-muted-foreground">
-                    {p.saltos.map((s) => s.codigoFIG).join(" · ")}
+                    {p.parteSerieSlot != null
+                      ? `Série F${p.parteSerieSlot} · saltos ${p.parteSerieInicio}–${p.parteSerieFim}`
+                      : p.saltos.map((s) => s.codigoFIG).join("; ") +
+                        (p.multiplicador > 1 ? ` ×${p.multiplicador}` : "")}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
@@ -267,7 +320,7 @@ export function PassagensClient({
       </div>
 
       <Dialog open={dialogAberto} onOpenChange={setDialogAberto}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>
               {aEditar ? "Editar passagem" : "Nova passagem"}
@@ -309,6 +362,76 @@ export function PassagensClient({
               </div>
             </div>
 
+            {tipo === "PARTE_SERIE" && (
+              <div className="space-y-3 rounded-md border p-3">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant={parteModo === "SALTOS" ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setParteModo("SALTOS")}
+                  >
+                    Saltos concretos
+                  </Button>
+                  <Button
+                    variant={parteModo === "INTERVALO" ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setParteModo("INTERVALO")}
+                  >
+                    Intervalo da série
+                  </Button>
+                </div>
+                {parteModo === "INTERVALO" && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="grid gap-2">
+                      <Label>Série (slot)</Label>
+                      <Select
+                        value={String(parteSlot)}
+                        onValueChange={(v) => setParteSlot(Number(v ?? "1"))}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {[1, 2, 3, 4].map((n) => (
+                            <SelectItem key={n} value={String(n)}>
+                              F{n}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label>Do salto</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        inputMode="numeric"
+                        value={parteInicio}
+                        onChange={(e) => setParteInicio(e.target.value)}
+                        placeholder="2"
+                      />
+                    </div>
+                    <div className="grid gap-2">
+                      <Label>Ao salto</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        inputMode="numeric"
+                        value={parteFim}
+                        onChange={(e) => setParteFim(e.target.value)}
+                        placeholder="6"
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground sm:col-span-3">
+                      Quando aplicada a um atleta, usa a série F{parteSlot} dele
+                      e os saltos {parteInicio || "?"} ao {parteFim || "?"}.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!porIntervalo && (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="flex flex-col rounded-md border">
                 <div className="border-b p-2">
@@ -373,7 +496,12 @@ export function PassagensClient({
                         <span className="w-5 shrink-0 text-xs text-muted-foreground">
                           {i + 1}.
                         </span>
-                        <span className="min-w-0 flex-1 truncate">{s.nome}</span>
+                        <span className="min-w-0 flex-1 truncate">
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {s.codigoFIG}
+                          </span>{" "}
+                          {s.nome}
+                        </span>
                         <span className="shrink-0 tabular-nums text-muted-foreground">
                           {s.dd.toFixed(1)}
                         </span>
@@ -410,8 +538,29 @@ export function PassagensClient({
                     ))
                   )}
                 </div>
+                {selecionados.length > 0 && (
+                  <div className="flex items-center gap-1.5 border-t p-2 text-xs">
+                    <span className="text-muted-foreground">
+                      Repetir a sequência ×
+                    </span>
+                    <Input
+                      type="number"
+                      min={1}
+                      className="h-7 w-14"
+                      value={multiplicador}
+                      onChange={(e) =>
+                        setMultiplicador(Math.max(1, Number(e.target.value) || 1))
+                      }
+                    />
+                    <span className="ml-auto font-mono text-muted-foreground">
+                      {selecionados.map((s) => s.codigoFIG).join("; ")}
+                      {multiplicador > 1 ? ` ×${multiplicador}` : ""}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
+            )}
 
             <div className="grid gap-2">
               <Label htmlFor="notas">Notas (opcional)</Label>
@@ -422,6 +571,32 @@ export function PassagensClient({
                 rows={2}
               />
             </div>
+
+            {tipo === "MEDICAO" && (
+              <div className="rounded-md border p-3">
+                <p className="mb-3 text-sm text-muted-foreground">
+                  Passagem de medição: o tempo registado fica guardado para as
+                  estatísticas e consulta.
+                </p>
+                <div className="grid max-w-xs gap-2">
+                  <Label>Métrica</Label>
+                  <Select
+                    value={metricaMedicao}
+                    onValueChange={(v) =>
+                      setMetricaMedicao((v as "TOF" | "CRONOMETRO") ?? "TOF")
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="TOF">Tempo de voo (ToF)</SelectItem>
+                      <SelectItem value="CRONOMETRO">Cronómetro</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
           </div>
 
           <DialogFooter>
