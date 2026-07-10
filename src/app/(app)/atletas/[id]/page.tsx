@@ -1,17 +1,28 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { fromDateStr } from "@/lib/semana";
+import { fromDateStr, toDateStr, escalaoNaEpoca, hojeStr } from "@/lib/semana";
+import { calcularStatsTreino } from "@/lib/estatisticas-treino";
+import { getFgpConfig } from "@/lib/fgp-config";
 import { AtletaFicha } from "./atleta-ficha";
 
 export default async function AtletaPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   const { id } = await params;
+  const { tab } = await searchParams;
 
   const atleta = await prisma.atleta.findUnique({ where: { id } });
   if (!atleta) notFound();
+  // Escalão sempre derivado da idade (regra FGP: ano em que a época termina)
+  // — o campo gravado pode estar desatualizado (viragem de ano/época).
+  const escalaoAtual = escalaoNaEpoca(
+    atleta.dataNascimento.toISOString().slice(0, 10),
+    hojeStr(),
+  );
 
   const [niveis, marcacoes, series, aprendizagens, objetivos, problemas, notas, saltos] =
     await Promise.all([
@@ -20,7 +31,10 @@ export default async function AtletaPage({
         include: {
           requisitos: {
             orderBy: { obrigatorio: "desc" },
-            include: { salto: { select: { codigoFIG: true, nome: true } } },
+            include: {
+              salto: { select: { codigoFIG: true, nome: true } },
+              serie: { select: { nome: true } },
+            },
           },
         },
       }),
@@ -32,7 +46,7 @@ export default async function AtletaPage({
         where: {
           OR: [
             { atletaId: id },
-            { escalaoObrigatorio: atleta.escalao },
+            { escalaoObrigatorio: escalaoAtual },
             { divisaoObrigatoria: atleta.divisao },
           ],
         },
@@ -48,7 +62,38 @@ export default async function AtletaPage({
       prisma.saltoAprendizagem.findMany({
         where: { atletaId: id },
         orderBy: { dataInicio: "desc" },
-        include: { salto: { select: { codigoFIG: true, nome: true } } },
+        include: {
+          salto: {
+            select: {
+              codigoFIG: true,
+              nome: true,
+              notasAprendizagem: true,
+              etapas: {
+                orderBy: [{ secao: "asc" }, { ramo: "asc" }, { ordem: "asc" }],
+                select: {
+                  id: true,
+                  secao: true,
+                  ramo: true,
+                  ordem: true,
+                  titulo: true,
+                  obrigatorio: true,
+                  blocos: {
+                    orderBy: { ordem: "asc" },
+                    select: {
+                      id: true,
+                      ordem: true,
+                      categoria: true,
+                      nome: true,
+                      descricao: true,
+                      criterio: true,
+                      obrigatorio: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
       }),
       prisma.objetivo.findMany({
         where: { atletaId: id },
@@ -65,17 +110,113 @@ export default async function AtletaPage({
       }),
       prisma.salto.findMany({
         orderBy: [{ dd: "asc" }, { nome: "asc" }],
-        select: { id: true, codigoFIG: true, nome: true },
+        select: { id: true, codigoFIG: true, nome: true, dd: true, grupo: true },
       }),
     ]);
 
   // Dados do calendário do atleta (ano atual)
+  const progressoBlocos = await prisma.progressoBloco.findMany({
+    where: { atletaId: id, concluido: true },
+    select: { blocoId: true },
+  });
+  const blocosFeitos = new Set(progressoBlocos.map((p) => p.blocoId));
+
+  // Árvore de saltos com o estado deste atleta (desbloqueio por progresso).
+  const saltosArvore = await prisma.salto.findMany({
+    where: { familia: { not: null } },
+    orderBy: [
+      { mortais: "asc" },
+      { tier: "asc" },
+      { dd: "asc" },
+      { codigoFIG: "asc" },
+    ],
+    select: {
+      id: true,
+      codigoFIG: true,
+      nome: true,
+      familia: true,
+      mortais: true,
+      tier: true,
+      dd: true,
+      preRequisitos: { select: { id: true } },
+    },
+  });
+  // Árvore do atleta: um salto está dominado quando o fluxo de aprendizagem
+  // está completo (todas as secções obrigatórias concluídas — mesma regra da
+  // tab Aprendizagem) OU quando foi marcado PRONTO manualmente.
+  type EtapaFluxo = {
+    secao: number;
+    ramo: number;
+    obrigatorio: boolean;
+    blocos: { id: string; obrigatorio: boolean }[];
+  };
+  function fluxoCompleto(etapas: EtapaFluxo[]): boolean {
+    if (etapas.length === 0) return false;
+    const etapaOk = (e: EtapaFluxo) =>
+      e.blocos.filter((b) => b.obrigatorio).every((b) => blocosFeitos.has(b.id));
+    const porSecao = new Map<number, Map<number, EtapaFluxo[]>>();
+    for (const e of etapas) {
+      const ramos = porSecao.get(e.secao) ?? new Map<number, EtapaFluxo[]>();
+      porSecao.set(e.secao, ramos);
+      ramos.set(e.ramo, [...(ramos.get(e.ramo) ?? []), e]);
+    }
+    let temObrigatorias = false;
+    for (const ramos of porSecao.values()) {
+      const obrig = [...ramos.values()].some((es) =>
+        es.some((e) => e.obrigatorio),
+      );
+      if (!obrig) continue;
+      temObrigatorias = true;
+      // Secção concluída: algum ramo com todas as etapas obrigatórias ok.
+      const concluida = [...ramos.values()].some((es) =>
+        es.filter((e) => e.obrigatorio).every(etapaOk),
+      );
+      if (!concluida) return false;
+    }
+    return temObrigatorias;
+  }
+  const dominado = new Set<string>();
+  for (const a of aprendizagens) {
+    if (a.estado === "PRONTO" || fluxoCompleto(a.salto.etapas))
+      dominado.add(a.saltoId);
+  }
+  const arvoreNodes = saltosArvore.map((s) => {
+    const done = dominado.has(s.id);
+    // "disponível" = ainda não dominado mas com todos os pré-requisitos
+    // dominados (e tem pré-requisitos). Saltos de base ficam bloqueados até
+    // o treinador os desbloquear.
+    const allPre =
+      s.preRequisitos.length > 0 &&
+      s.preRequisitos.every((p) => dominado.has(p.id));
+    const st: "done" | "avail" | "locked" = done
+      ? "done"
+      : allPre
+        ? "avail"
+        : "locked";
+    return {
+      id: s.id,
+      codigoFIG: s.codigoFIG,
+      nome: s.nome,
+      familia: s.familia as string,
+      mortais: s.mortais,
+      tier: s.tier,
+      dd: s.dd,
+      preRequisitos: s.preRequisitos.map((p) => p.id),
+      st,
+    };
+  });
+
   const ano = new Date().getFullYear();
   const iniAno = fromDateStr(`${ano}-01-01`);
   const fimAno = fromDateStr(`${ano + 1}-01-01`);
   const [sessoesAno, eventosAno, inscricoesAno, periodosAno] = await Promise.all([
     prisma.sessao.findMany({
-      where: { data: { gte: iniAno, lt: fimAno } },
+      // Só as sessões deste atleta (o filtro por id era feito em JS depois
+      // de carregar as sessões do ano de TODOS os atletas).
+      where: {
+        data: { gte: iniAno, lt: fimAno },
+        atletasIds: { array_contains: id },
+      },
       select: {
         data: true,
         nomeSessao: true,
@@ -84,7 +225,15 @@ export default async function AtletaPage({
       },
     }),
     prisma.evento.findMany({
-      where: { OR: [{ atletaId: id }, { atletaId: null }], data: { lt: fimAno } },
+      // Limite inferior: sem ele vinha o histórico de eventos de sempre.
+      // (dataFim cobre eventos multi-dia que atravessam a viragem do ano)
+      where: {
+        OR: [{ atletaId: id }, { atletaId: null }],
+        data: { lt: fimAno },
+        AND: [
+          { OR: [{ data: { gte: iniAno } }, { dataFim: { gte: iniAno } }] },
+        ],
+      },
       orderBy: { data: "asc" },
       select: {
         id: true,
@@ -142,55 +291,126 @@ export default async function AtletaPage({
     })),
   };
 
-  const medicoesRaw = await prisma.medicao.findMany({
+  const categoriasRaw = await prisma.categoriaAtleta.findMany({
     where: { atletaId: id },
-    orderBy: { data: "asc" },
-    include: { categoria: { select: { nome: true } } },
+    orderBy: { epoca: "desc" },
   });
-  const medicoesDto = medicoesRaw.map((m) => ({
-    data: m.data.toISOString().slice(0, 10),
-    valor: m.valor,
-    categoria: m.categoria.nome,
-    tipo: m.metric, // métrica: TOF ou CRONOMETRO
+  const categoriasDto = categoriasRaw.map((c) => ({
+    id: c.id,
+    epoca: c.epoca,
+    categoria: c.categoria,
   }));
 
-  const [todasSeries, slotsRaw, temposRaw, registosAtleta, passagensCat] =
+  const [todasSeries, slotsRaw, registosAtleta] =
     await Promise.all([
       prisma.serie.findMany({
+        where: { atletaId: null, parId: null },
         orderBy: { nome: "asc" },
-        select: { id: true, nome: true },
+        select: {
+          id: true,
+          nome: true,
+          escalaoObrigatorio: true,
+          saltos: {
+            orderBy: { ordem: "asc" },
+            select: {
+              salto: { select: { codigoFIG: true, nome: true, dd: true } },
+            },
+          },
+        },
       }),
       prisma.atletaSerie.findMany({
         where: { atletaId: id },
         orderBy: { slot: "asc" },
-        include: { serie: { select: { nome: true } } },
-      }),
-      prisma.tempoSerie.findMany({
-        where: { atletaId: id },
-        orderBy: { data: "asc" },
-        include: { serie: { select: { nome: true } } },
+        include: {
+          serie: {
+            select: {
+              nome: true,
+              atletaId: true,
+              saltos: {
+                orderBy: { ordem: "asc" },
+                select: {
+                  saltoId: true,
+                  salto: { select: { codigoFIG: true, nome: true, dd: true } },
+                },
+              },
+            },
+          },
+        },
       }),
       prisma.registoSessao.findMany({
         where: { atletaId: id },
-        select: { presenca: true, passagens: true },
-      }),
-      prisma.passagem.findMany({
-        orderBy: { nome: "asc" },
-        select: { nome: true, ddTotal: true, _count: { select: { saltos: true } } },
+        select: { presenca: true },
       }),
     ]);
 
-  const nPassagens = registosAtleta.map((r) =>
-    Array.isArray(r.passagens)
-      ? (r.passagens as unknown as { feito?: boolean }[]).filter((p) => p.feito)
-          .length
-      : 0,
-  );
+  // Passagens efetivamente feitas (tabela RegistoPassagem) — base das estatísticas.
+  const regPass = await prisma.registoPassagem.findMany({
+    where: { atletaId: id },
+    select: {
+      rotulo: true,
+      falhou: true,
+      ddTotal: true,
+      tempo: true,
+      tempoMetric: true,
+      serieId: true,
+      vezes: true,
+      saltos: true,
+      serie: { select: { _count: { select: { saltos: true } } } },
+      sessao: { select: { data: true } },
+    },
+    orderBy: { criadoEm: "asc" },
+  });
+  // "Passagens" = soma de vezes (definição única em toda a app: um registo
+  // com vezes=5 conta 5 passagens).
+  const feitasTotal = regPass.reduce((s, r) => s + (r.vezes ?? 1), 0);
+  // Falha é por item do plano ("pelo menos uma das N repetições falhou").
+  const falhadas = regPass.filter((r) => r.falhou).length;
+  const acertadasPct = regPass.length
+    ? Math.round(((regPass.length - falhadas) / regPass.length) * 100)
+    : null;
+  const ddAcumulada =
+    Math.round(regPass.reduce((s, r) => s + (r.ddTotal ?? 0), 0) * 10) / 10;
+  // Agrupar por treino (data) para evolução
+  const porData = new Map<string, { feitas: number; dd: number }>();
+  for (const r of regPass) {
+    const d = r.sessao.data.toISOString().slice(0, 10);
+    const a = porData.get(d) ?? { feitas: 0, dd: 0 };
+    a.feitas += r.vezes ?? 1;
+    a.dd += r.ddTotal ?? 0;
+    porData.set(d, a);
+  }
+  const feitasPorTreino = [...porData.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([data, v]) => ({ label: data.slice(5), valor: v.feitas }));
+  const ddPorTreino = [...porData.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([data, v]) => ({
+      label: data.slice(5),
+      valor: Math.round(v.dd * 10) / 10,
+    }));
+  // Tempos cronometrados registados nas passagens (ToF/Cronómetro), por rótulo.
+  // Fonte única: RegistoPassagem. Passagens de medição (sem série) vs séries.
+  const pontoMedicao = (r: (typeof regPass)[number]) => ({
+    data: r.sessao.data.toISOString().slice(0, 10),
+    valor: r.tempo as number,
+    categoria: r.rotulo,
+    tipo: (r.tempoMetric as string) ?? "TOF",
+  });
+  const medicoesDto = regPass
+    .filter((r) => r.tempo != null && r.serieId == null)
+    .map(pontoMedicao);
+  const temposSerieDto2 = regPass
+    .filter((r) => r.tempo != null && r.serieId != null)
+    .map(pontoMedicao);
+
+  const treinos = registosAtleta.length;
   const treino = {
-    treinos: registosAtleta.length,
-    mediaPassagens: nPassagens.length
-      ? Math.round((nPassagens.reduce((a, b) => a + b, 0) / nPassagens.length) * 10) /
-        10
+    treinos,
+    feitasTotal,
+    acertadasPct,
+    ddAcumulada,
+    mediaPassagens: treinos
+      ? Math.round((feitasTotal / treinos) * 10) / 10
       : 0,
     presente: registosAtleta.filter(
       (r) => r.presenca === "PRESENTE" || r.presenca === "ATRASO",
@@ -198,29 +418,28 @@ export default async function AtletaPage({
     faltas: registosAtleta.filter(
       (r) => r.presenca === "FALTA" || r.presenca === "FALTA_JUSTIFICADA",
     ).length,
-    saltosPorPassagem: passagensCat.map((p) => ({
-      label: p.nome,
-      valor: p._count.saltos,
-    })),
-    ddPorPassagem: passagensCat.map((p) => ({
-      label: p.nome,
-      valor: p.ddTotal,
-    })),
+    feitasPorTreino,
+    ddPorTreino,
   };
   const slots = [1, 2, 3, 4].map((s) => {
     const a = slotsRaw.find((x) => x.slot === s);
+    const propria = !!a && a.serie.atletaId === id;
     return {
       slot: s,
       serieId: a?.serieId ?? null,
       serieNome: a?.serie.nome ?? null,
+      propria,
+      saltos: propria
+        ? a!.serie.saltos.map((ss) => ({
+            saltoId: ss.saltoId,
+            codigoFIG: ss.salto.codigoFIG,
+            nome: ss.salto.nome,
+            dd: ss.salto.dd,
+          }))
+        : [],
     };
   });
-  const temposSerieDto = temposRaw.map((t) => ({
-    data: t.data.toISOString().slice(0, 10),
-    valor: t.valor,
-    categoria: t.serie.nome,
-    tipo: t.metric,
-  }));
+  const temposSerieDto = temposSerieDto2;
 
   const treinador = atleta.treinadorPrincipalId
     ? await prisma.user.findUnique({
@@ -228,6 +447,11 @@ export default async function AtletaPage({
         select: { name: true },
       })
     : null;
+
+  const treinadores = await prisma.user.findMany({
+    orderBy: { name: "asc" },
+    select: { id: true, name: true },
+  });
 
   const marcadoMap = new Map(
     marcacoes.map((m) => [
@@ -251,6 +475,10 @@ export default async function AtletaPage({
         descricao: r.descricao,
         xp: r.xp,
         saltoNome: r.salto ? `${r.salto.codigoFIG} · ${r.salto.nome}` : null,
+        serieId: r.serieId,
+        serieNome: r.serie?.nome ?? null,
+        ddMinima: r.ddMinima,
+        numSaltosSerie: r.numSaltosSerie,
         marcado: !!mark,
         cumpridoEm: mark?.cumpridoEm ?? null,
         por: mark?.por ?? null,
@@ -271,33 +499,137 @@ export default async function AtletaPage({
     };
   });
 
-  // nível atual = mais alto conquistado consecutivamente desde 0
+  // nível atual = mais alto conquistado consecutivamente desde 0…
   let nivelAtual = -1;
   for (const n of niveisDto) {
     if (n.completo) nivelAtual = n.numero;
     else break;
   }
+  // …mas conquistas ficam congeladas: nunca regride, mesmo que requisitos
+  // tenham sido desmarcados/alterados entretanto.
+  const conquistasAtleta = await prisma.nivelConquistado.findMany({
+    where: { atletaId: id },
+    select: { nivel: { select: { numero: true } } },
+  });
+  for (const c of conquistasAtleta)
+    if (c.nivel.numero > nivelAtual) nivelAtual = c.nivel.numero;
+
+  const melhorTotalAgg = await prisma.inscricaoCompeticao.aggregate({
+    where: { atletaId: id },
+    _max: { resultadoTotal: true },
+  });
+  const melhorTotal = melhorTotalAgg._max.resultadoTotal ?? null;
+
+  const fgpCfg = await getFgpConfig();
+
+  const todasSeriesDto = todasSeries.map((s) => ({
+    id: s.id,
+    nome: s.nome,
+    escalaoObrigatorio: s.escalaoObrigatorio,
+    saltos: s.saltos.map((ss) => ({
+      codigoFIG: ss.salto.codigoFIG,
+      nome: ss.salto.nome,
+      dd: ss.salto.dd,
+    })),
+  }));
 
   const dto = {
     id: atleta.id,
     nome: atleta.nome,
+    numeroFiliado: atleta.numeroFiliado,
+    email: atleta.email,
     dataNascimento: atleta.dataNascimento.toISOString().slice(0, 10),
-    escalao: atleta.escalao,
+    genero: atleta.genero,
+    // Regra FGP: idade no ano em que a época termina (não o ano civil).
+    escalao: escalaoAtual,
+    escalaoFig: atleta.escalaoFig as string | null,
     divisao: atleta.divisao,
     ativo: atleta.ativo,
     foto: atleta.foto,
-    contactoEnc: atleta.contactoEnc,
+    contacto: atleta.contacto,
+    treinadorPrincipalId: atleta.treinadorPrincipalId,
     treinadorNome: treinador?.name ?? null,
   };
+
+  const lesoesRaw = await prisma.lesao.findMany({
+    where: { atletaId: id },
+    orderBy: [{ estado: "asc" }, { dataInicio: "desc" }],
+    include: {
+      fases: { orderBy: { ordem: "asc" } },
+      itens: { orderBy: { ordem: "asc" } },
+    },
+  });
+  const lesoes = lesoesRaw.map((l) => ({
+    id: l.id,
+    tipo: l.tipo,
+    zona: l.zona,
+    descricao: l.descricao,
+    gravidade: l.gravidade as string,
+    estado: l.estado as string,
+    dataInicio: toDateStr(l.dataInicio),
+    semanasPrevistas: l.semanasPrevistas,
+    dataPrevista: l.dataPrevista ? toDateStr(l.dataPrevista) : null,
+    dataRecuperado: l.dataRecuperado ? toDateStr(l.dataRecuperado) : null,
+    notas: l.notas,
+    fases: l.fases.map((f) => ({
+      id: f.id,
+      ordem: f.ordem,
+      nome: f.nome,
+      descricao: f.descricao,
+      criterios: f.criterios,
+      estado: f.estado as string,
+    })),
+    itens: l.itens.map((it) => ({
+      id: it.id,
+      responsavel: it.responsavel as string,
+      descricao: it.descricao,
+      feito: it.feito,
+      ordem: it.ordem,
+    })),
+  }));
+
+  // Tempos para as estatísticas: da fonte real (RegistoPassagem), por rótulo.
+  const temposPassA = regPass
+    .filter((r) => r.tempo != null)
+    .map((r) => ({
+      nome: r.rotulo,
+      metric: (r.tempoMetric as string) ?? "TOF",
+      valor: r.tempo as number,
+    }));
+  const statsTreino = calcularStatsTreino(
+    regPass.map((rp) => {
+      const v = rp.vezes ?? 1;
+      // Snapshot de saltos; registos antigos sem snapshot usam a série ligada
+      // (mesma regra do dashboard e das estatísticas).
+      const jsonLen = Array.isArray(rp.saltos)
+        ? (rp.saltos as unknown[]).length
+        : 0;
+      const n = jsonLen || rp.serie?._count.saltos || 0;
+      return { data: rp.sessao.data, saltos: n * v, passagens: v, dd: rp.ddTotal ?? 0 };
+    }),
+    temposPassA,
+    new Date(),
+  );
 
   return (
     <AtletaFicha
       atleta={dto}
+      tabInicial={tab ?? "resumo"}
+      statsTreino={statsTreino}
+      lesoes={lesoes}
+      arvoreNodes={arvoreNodes}
+      dominadosTotal={dominado.size}
       calendario={calendario}
+      categorias={categoriasDto}
+      melhorTotal={melhorTotal}
+      reqF1={fgpCfg.requisitosF1}
+      eliteCfg={fgpCfg.elite}
+      treinadores={treinadores}
       medicoes={medicoesDto}
       temposSerie={temposSerieDto}
       slots={slots}
-      todasSeries={todasSeries}
+      todasSeries={todasSeriesDto}
+      saltosComDd={saltos}
       treino={treino}
       niveis={niveisDto}
       nivelAtual={nivelAtual}
@@ -315,6 +647,25 @@ export default async function AtletaPage({
         saltoNome: `${a.salto.codigoFIG} · ${a.salto.nome}`,
         estado: a.estado,
         notas: a.notas,
+        notasAprendizagem: a.salto.notasAprendizagem,
+        etapas: a.salto.etapas.map((e) => ({
+          id: e.id,
+          secao: e.secao,
+          ramo: e.ramo,
+          ordem: e.ordem,
+          titulo: e.titulo,
+          obrigatorio: e.obrigatorio,
+          blocos: e.blocos.map((b) => ({
+            id: b.id,
+            ordem: b.ordem,
+            categoria: b.categoria,
+            nome: b.nome,
+            descricao: b.descricao,
+            criterio: b.criterio,
+            obrigatorio: b.obrigatorio,
+            concluido: blocosFeitos.has(b.id),
+          })),
+        })),
       }))}
       objetivos={objetivos.map((o) => ({
         id: o.id,
